@@ -1,0 +1,59 @@
+services:
+  app:
+    build: .
+    container_name: qa-email-survey-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      EMBEDDED_WORKER: "false"
+      INTERNAL_DB_PATH: /app/.data/app.db
+    volumes:
+      - qa_data:/app/.data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    build: .
+    container_name: qa-email-survey-worker
+    restart: unless-stopped
+    command: ["npx", "tsx", "worker.ts"]
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      INTERNAL_DB_PATH: /app/.data/app.db
+      WORKER_LEASE_TTL_MS: 30000
+      WORKER_HEARTBEAT_MS: 8000
+      WORKER_POLL_MS: 2000
+    volumes:
+      - qa_data:/app/.data
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # Tùy chọn PostgreSQL nếu trường sử dụng CSDL PostgreSQL riêng
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    container_name: qa-email-survey-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: qa_email_survey
+      POSTGRES_USER: qa_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ChangeMeStrongPassword!}
+    ports:
+      - "5432:5432"
+    volumes:
+      - qa_pg_data:/var/lib/postgresql/data
+
+volumes:
+  qa_data:
+  qa_pg_data:

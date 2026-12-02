@@ -1,0 +1,400 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'duc.bm@hus.edu.vn';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidCampaignRef(campaignId) {
+      return exists(/databases/$(database)/documents/campaigns/$(campaignId));
+    }
+
+    function canAccessCampaign(campaignId) {
+      let c = get(/databases/$(database)/documents/campaigns/$(campaignId)).data;
+      return isAdmin() || c.ownerId == request.auth.uid || (
+        'collaboratorUids' in c && request.auth.uid in c.collaboratorUids
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'department', 'assignedCampaignIds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 150 &&
+        data.role in ['admin', 'user'] &&
+        hasValidOptionalString(data, 'department', 150) &&
+        (!('assignedCampaignIds' in data) || (
+          data.assignedCampaignIds is list &&
+          data.assignedCampaignIds.size() <= 50 &&
+          (data.assignedCampaignIds.size() == 0 || data.assignedCampaignIds[0] is string)
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicYear(data) {
+      return data.keys().hasAll(['code', 'name', 'startDate', 'endDate', 'status', 'isDefault', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'name', 'startDate', 'endDate', 'status', 'isDefault', 'notes', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.startDate is string && data.startDate.size() >= 1 && data.startDate.size() <= 32 &&
+        data.endDate is string && data.endDate.size() >= 1 && data.endDate.size() <= 32 &&
+        data.status in ['active', 'ended', 'locked'] &&
+        data.isDefault is bool &&
+        hasValidOptionalString(data, 'notes', 1000) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll(['code', 'name', 'targetAudience', 'year', 'startDate', 'endDate', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'name', 'academicYearId', 'academicYearName', 'targetAudience', 'year', 'startDate', 'endDate', 'purpose', 'surveyUrl', 'senderProvider', 'senderAccountId', 'senderAccountEmail', 'status', 'notes', 'ownerId', 'collaboratorUids', 'templateRound1', 'templateRound2', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 250 &&
+        (!('academicYearId' in data) || data.academicYearId == '' || isValidId(data.academicYearId)) &&
+        hasValidOptionalString(data, 'academicYearName', 100) &&
+        data.targetAudience is string && data.targetAudience.size() >= 1 && data.targetAudience.size() <= 200 &&
+        data.year is number && data.year >= 2000 && data.year <= 2100 &&
+        data.startDate is string && data.startDate.size() <= 32 &&
+        data.endDate is string && data.endDate.size() <= 32 &&
+        hasValidOptionalString(data, 'purpose', 2000) &&
+        hasValidOptionalString(data, 'surveyUrl', 500) &&
+        (!('senderProvider' in data) || data.senderProvider == '' || data.senderProvider in ['gmail_oauth', 'smtp', 'outlook_graph']) &&
+        hasValidOptionalString(data, 'senderAccountId', 128) &&
+        hasValidOptionalString(data, 'senderAccountEmail', 200) &&
+        data.status in ['draft', 'active', 'paused', 'completed'] &&
+        hasValidOptionalString(data, 'notes', 2000) &&
+        isValidId(data.ownerId) &&
+        (!('collaboratorUids' in data) || (
+          data.collaboratorUids is list &&
+          data.collaboratorUids.size() <= 20 &&
+          (data.collaboratorUids.size() == 0 || data.collaboratorUids[0] is string)
+        )) &&
+        (!('templateRound1' in data) || data.templateRound1 is map) &&
+        (!('templateRound2' in data) || data.templateRound2 is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRecipient(data, campaignId) {
+      return data.keys().hasAll(['campaignId', 'ownerId', 'fullName', 'email', 'isValidEmail', 'sendStatus1', 'openStatus', 'responseStatus', 'reminderStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['campaignId', 'ownerId', 'stt', 'fullName', 'email', 'isValidEmail', 'department', 'group', 'notes', 'sendStatus1', 'sentAt1', 'sendError1', 'openStatus', 'openedAt', 'responseStatus', 'respondedAt', 'respondedBeforeReminder', 'manualVerified', 'reminderStatus', 'reminderSentAt', 'reminderError', 'createdAt', 'updatedAt']) &&
+        data.campaignId == campaignId &&
+        isValidId(data.ownerId) &&
+        (!('stt' in data) || data.stt is number) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.isValidEmail is bool &&
+        hasValidOptionalString(data, 'department', 200) &&
+        hasValidOptionalString(data, 'group', 150) &&
+        hasValidOptionalString(data, 'notes', 1000) &&
+        data.sendStatus1 in ['unsent', 'sending', 'sent', 'failed', 'bounced', 'pending_confirm'] &&
+        hasValidOptionalString(data, 'sentAt1', 64) &&
+        hasValidOptionalString(data, 'sendError1', 500) &&
+        data.openStatus in ['opened', 'not_recorded', 'unknown'] &&
+        hasValidOptionalString(data, 'openedAt', 64) &&
+        data.responseStatus in ['responded', 'not_responded', 'manual_check', 'unlisted', 'duplicate_in_response'] &&
+        hasValidOptionalString(data, 'respondedAt', 64) &&
+        (!('respondedBeforeReminder' in data) || data.respondedBeforeReminder is bool) &&
+        (!('manualVerified' in data) || data.manualVerified is bool) &&
+        data.reminderStatus in ['not_due', 'pending_confirm', 'sent', 'failed', 'responded_after', 'not_responded_after'] &&
+        hasValidOptionalString(data, 'reminderSentAt', 64) &&
+        hasValidOptionalString(data, 'reminderError', 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSendLog(data, campaignId) {
+      return data.keys().hasAll(['campaignId', 'ownerId', 'recipientId', 'recipientEmail', 'round', 'provider', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['campaignId', 'ownerId', 'recipientId', 'recipientEmail', 'recipientName', 'round', 'provider', 'subject', 'status', 'messageId', 'errorMessage', 'sentAt', 'createdAt']) &&
+        data.campaignId == campaignId &&
+        isValidId(data.ownerId) &&
+        data.recipientId is string && data.recipientId.size() <= 128 &&
+        data.recipientEmail is string && data.recipientEmail.size() <= 200 &&
+        hasValidOptionalString(data, 'recipientName', 200) &&
+        data.round in [1, 2] &&
+        data.provider in ['gmail_oauth', 'smtp', 'outlook_graph'] &&
+        hasValidOptionalString(data, 'subject', 300) &&
+        data.status in ['sent', 'failed', 'bounced', 'pending_confirm'] &&
+        hasValidOptionalString(data, 'messageId', 300) &&
+        hasValidOptionalString(data, 'errorMessage', 500) &&
+        hasValidOptionalString(data, 'sentAt', 64) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReconciliation(data, campaignId) {
+      return data.keys().hasAll(['campaignId', 'ownerId', 'fileName', 'totalRows', 'matchedCount', 'createdAt']) &&
+        data.keys().hasOnly(['campaignId', 'ownerId', 'fileName', 'sheetName', 'totalRows', 'matchedCount', 'manualCheckCount', 'unlistedCount', 'duplicateCount', 'unlistedEntries', 'importedBy', 'createdAt']) &&
+        data.campaignId == campaignId &&
+        isValidId(data.ownerId) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 250 &&
+        hasValidOptionalString(data, 'sheetName', 150) &&
+        data.totalRows is number && data.totalRows >= 0 &&
+        data.matchedCount is number && data.matchedCount >= 0 &&
+        (!('manualCheckCount' in data) || data.manualCheckCount is number) &&
+        (!('unlistedCount' in data) || data.unlistedCount is number) &&
+        (!('duplicateCount' in data) || data.duplicateCount is number) &&
+        (!('unlistedEntries' in data) || (
+          data.unlistedEntries is list &&
+          data.unlistedEntries.size() <= 200 &&
+          (data.unlistedEntries.size() == 0 || data.unlistedEntries[0] is map)
+        )) &&
+        hasValidOptionalString(data, 'importedBy', 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll(['organizationName', 'retentionDays', 'updatedAt']) &&
+        data.keys().hasOnly(['organizationName', 'departmentName', 'logoDataUrl', 'retentionDays', 'savedTemplates', 'updatedAt']) &&
+        data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 250 &&
+        hasValidOptionalString(data, 'departmentName', 250) &&
+        hasValidOptionalString(data, 'logoDataUrl', 200000) &&
+        data.retentionDays is number && data.retentionDays >= 30 && data.retentionDays <= 3650 &&
+        (!('savedTemplates' in data) || (
+          data.savedTemplates is list &&
+          data.savedTemplates.size() <= 30 &&
+          (data.savedTemplates.size() == 0 || data.savedTemplates[0] is map)
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'targetType', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() <= 200 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 150 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 100 &&
+        hasValidOptionalString(data, 'targetId', 150) &&
+        hasValidOptionalString(data, 'details', 1000) &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && (incoming().role == 'user' || isBootstrapAdmin())) ||
+          isAdmin()
+        );
+      allow update: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /academicYears/{yearId} {
+      allow get: if isValidId(yearId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(yearId) &&
+        isAdmin() &&
+        isValidAcademicYear(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(yearId) &&
+        isAdmin() &&
+        isValidAcademicYear(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'name', 'startDate', 'endDate', 'status', 'isDefault', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(yearId) && isAdmin();
+    }
+
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && isVerifiedUser() && (
+        isAdmin() || existing().ownerId == request.auth.uid || (
+          'collaboratorUids' in existing() && request.auth.uid in existing().collaboratorUids
+        )
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        existing().ownerId == request.auth.uid ||
+        ('collaboratorUids' in existing() && request.auth.uid in existing().collaboratorUids)
+      );
+      allow create: if isValidId(campaignId) &&
+        isVerifiedUser() &&
+        isValidCampaign(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (
+          (!('senderAccountEmail' in incoming()) || incoming().senderAccountEmail == '') &&
+          (!('senderAccountId' in incoming()) || incoming().senderAccountId == '') &&
+          (!('senderProvider' in incoming()) || incoming().senderProvider == '')
+        ));
+      allow update: if isValidId(campaignId) &&
+        isVerifiedUser() &&
+        isValidCampaign(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            (existing().ownerId == request.auth.uid || ('collaboratorUids' in existing() && request.auth.uid in existing().collaboratorUids)) &&
+            existing().status != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'academicYearId', 'academicYearName', 'targetAudience', 'year',
+              'startDate', 'endDate', 'purpose', 'surveyUrl',
+              'status', 'notes', 'templateRound1', 'templateRound2', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(campaignId) && isVerifiedUser() && (
+        isAdmin() || (existing().ownerId == request.auth.uid && existing().status == 'draft')
+      );
+
+      match /recipients/{recipientId} {
+        allow get: if isValidId(campaignId) && isValidId(recipientId) && isVerifiedUser() && canAccessCampaign(campaignId);
+        allow list: if isVerifiedUser() && (isAdmin() || existing().ownerId == request.auth.uid);
+        allow create: if isValidId(campaignId) && isValidId(recipientId) &&
+          isVerifiedUser() &&
+          isValidRecipient(incoming(), campaignId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isValidCampaignRef(campaignId) &&
+          canAccessCampaign(campaignId) &&
+          (incoming().ownerId == request.auth.uid || isAdmin());
+        allow update: if isValidId(campaignId) && isValidId(recipientId) &&
+          isVerifiedUser() &&
+          isValidRecipient(incoming(), campaignId) &&
+          incoming().campaignId == existing().campaignId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canAccessCampaign(campaignId) &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'stt', 'fullName', 'email', 'isValidEmail', 'department', 'group', 'notes',
+              'sendStatus1', 'sentAt1', 'sendError1', 'openStatus', 'openedAt',
+              'responseStatus', 'respondedAt', 'respondedBeforeReminder', 'manualVerified',
+              'reminderStatus', 'reminderSentAt', 'reminderError', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(campaignId) && isValidId(recipientId) && isVerifiedUser() && canAccessCampaign(campaignId);
+      }
+
+      match /sendLogs/{logId} {
+        allow get: if isValidId(campaignId) && isValidId(logId) && isVerifiedUser() && canAccessCampaign(campaignId);
+        allow list: if isVerifiedUser() && (isAdmin() || existing().ownerId == request.auth.uid);
+        allow create: if isValidId(campaignId) && isValidId(logId) &&
+          isVerifiedUser() &&
+          isValidSendLog(incoming(), campaignId) &&
+          incoming().createdAt == request.time &&
+          isValidCampaignRef(campaignId) &&
+          canAccessCampaign(campaignId) &&
+          (incoming().ownerId == request.auth.uid || isAdmin());
+        allow update: if false;
+        allow delete: if isValidId(campaignId) && isValidId(logId) && isAdmin();
+      }
+
+      match /reconciliations/{recId} {
+        allow get: if isValidId(campaignId) && isValidId(recId) && isVerifiedUser() && canAccessCampaign(campaignId);
+        allow list: if isVerifiedUser() && (isAdmin() || existing().ownerId == request.auth.uid);
+        allow create: if isValidId(campaignId) && isValidId(recId) &&
+          isVerifiedUser() &&
+          isValidReconciliation(incoming(), campaignId) &&
+          incoming().createdAt == request.time &&
+          isValidCampaignRef(campaignId) &&
+          canAccessCampaign(campaignId) &&
+          (incoming().ownerId == request.auth.uid || isAdmin());
+        allow update: if false;
+        allow delete: if isValidId(campaignId) && isValidId(recId) && isAdmin();
+      }
+    }
+
+    match /systemConfig/{configId} {
+      allow get: if isValidId(configId) && isVerifiedUser();
+      allow list: if false;
+      allow create, update: if isValidId(configId) &&
+        isAdmin() &&
+        isValidSystemConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isVerifiedUser() && (isAdmin() || existing().actorUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || existing().actorUid == request.auth.uid);
+      allow create: if isValidId(logId) &&
+        isVerifiedUser() &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

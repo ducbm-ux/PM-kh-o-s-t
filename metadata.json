@@ -1,0 +1,6 @@
+{
+  "name": "Quản Lý & Gửi Email Lấy Ý Kiến Phản Hồi",
+  "description": "Hệ thống quản lý các đợt lấy ý kiến phản hồi, nhập danh sách Excel, gửi email cá nhân hóa hàng loạt, theo dõi tình trạng, đối chiếu phản hồi và báo cáo thống kê phục vụ công tác Đảm bảo chất lượng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

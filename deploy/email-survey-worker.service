@@ -1,0 +1,19 @@
+[Unit]
+Description=QA Email Survey Background Worker Daemon
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/qa-email-survey
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/qa-email-survey/.env
+ExecStart=/usr/bin/npx tsx worker.ts
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

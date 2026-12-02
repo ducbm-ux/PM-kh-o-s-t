@@ -1,0 +1,202 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Tài khoản người dùng hệ thống và phân quyền truy cập (Quản trị viên / Người sử dụng).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 150 },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "department": { "type": "string", "maxLength": 150 },
+        "assignedCampaignIds": { "type": "array", "description": "Danh sách mã kỳ được phân quyền (tối đa 50)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Năm học độc lập dùng để phân loại và lọc các kỳ lấy ý kiến phản hồi.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 100 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "ended", "locked"] },
+        "isDefault": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "startDate", "endDate", "status", "isDefault", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Kỳ lấy ý kiến phản hồi độc lập gắn với một năm học cụ thể, có mẫu email lần 1 và mẫu nhắc lần 2.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 250 },
+        "academicYearId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearName": { "type": "string", "maxLength": 100 },
+        "targetAudience": { "type": "string", "maxLength": 200 },
+        "year": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "purpose": { "type": "string", "maxLength": 2000 },
+        "surveyUrl": { "type": "string", "maxLength": 500 },
+        "senderProvider": { "type": "string", "enum": ["gmail_oauth", "smtp", "outlook_graph"] },
+        "senderAccountId": { "type": "string", "maxLength": 128 },
+        "senderAccountEmail": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "completed"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "collaboratorUids": { "type": "array", "description": "UIDs được phân quyền (tối đa 20)" },
+        "templateRound1": { "type": "object" },
+        "templateRound2": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "targetAudience", "year", "startDate", "endDate", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Recipient": {
+      "title": "Recipient",
+      "description": "Người nhận email thuộc một kỳ lấy ý kiến cụ thể, lưu trạng thái gửi lần 1, nhắc lần 2, mở email và đối chiếu phản hồi.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stt": { "type": "number" },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "isValidEmail": { "type": "boolean" },
+        "department": { "type": "string", "maxLength": 200 },
+        "group": { "type": "string", "maxLength": 150 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "sendStatus1": { "type": "string", "enum": ["unsent", "sending", "sent", "failed", "bounced", "pending_confirm"] },
+        "sentAt1": { "type": "string", "maxLength": 64 },
+        "sendError1": { "type": "string", "maxLength": 500 },
+        "openStatus": { "type": "string", "enum": ["opened", "not_recorded", "unknown"] },
+        "openedAt": { "type": "string", "maxLength": 64 },
+        "responseStatus": { "type": "string", "enum": ["responded", "not_responded", "manual_check", "unlisted", "duplicate_in_response"] },
+        "respondedAt": { "type": "string", "maxLength": 64 },
+        "respondedBeforeReminder": { "type": "boolean" },
+        "manualVerified": { "type": "boolean" },
+        "reminderStatus": { "type": "string", "enum": ["not_due", "pending_confirm", "sent", "failed", "responded_after", "not_responded_after"] },
+        "reminderSentAt": { "type": "string", "maxLength": 64 },
+        "reminderError": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "ownerId", "fullName", "email", "isValidEmail", "sendStatus1", "openStatus", "responseStatus", "reminderStatus", "createdAt", "updatedAt"]
+    },
+    "SendLog": {
+      "title": "SendLog",
+      "description": "Lịch sử gửi email từng lượt (lần 1 hoặc nhắc lần 2) gắn với kỳ lấy ý kiến.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "recipientEmail": { "type": "string", "maxLength": 200 },
+        "recipientName": { "type": "string", "maxLength": 200 },
+        "round": { "type": "number" },
+        "provider": { "type": "string", "enum": ["gmail_oauth", "smtp", "outlook_graph"] },
+        "subject": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["sent", "failed", "bounced", "pending_confirm"] },
+        "messageId": { "type": "string", "maxLength": 300 },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "sentAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "ownerId", "recipientId", "recipientEmail", "round", "provider", "status", "createdAt"]
+    },
+    "ReconciliationRecord": {
+      "title": "ReconciliationRecord",
+      "description": "Lịch sử mỗi đợt nhập file Excel đối chiếu dữ liệu phản hồi.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "maxLength": 250 },
+        "sheetName": { "type": "string", "maxLength": 150 },
+        "totalRows": { "type": "number" },
+        "matchedCount": { "type": "number" },
+        "manualCheckCount": { "type": "number" },
+        "unlistedCount": { "type": "number" },
+        "duplicateCount": { "type": "number" },
+        "unlistedEntries": { "type": "array", "description": "Danh sách phản hồi ngoài danh sách gửi (tối đa 200)" },
+        "importedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "ownerId", "fileName", "totalRows", "matchedCount", "createdAt"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Cấu hình chung của đơn vị (tên trường/đơn vị, logo, thời gian lưu trữ, mẫu email dùng chung).",
+      "type": "object",
+      "properties": {
+        "organizationName": { "type": "string", "maxLength": 250 },
+        "departmentName": { "type": "string", "maxLength": 250 },
+        "logoDataUrl": { "type": "string", "maxLength": 200000 },
+        "retentionDays": { "type": "number" },
+        "savedTemplates": { "type": "array", "description": "Mẫu email lưu sẵn (tối đa 30)" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationName", "retentionDays", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Nhật ký thao tác người dùng trong hệ thống.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 150 },
+        "targetType": { "type": "string", "maxLength": 100 },
+        "targetId": { "type": "string", "maxLength": 150 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "targetType", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Hồ sơ người dùng và phân quyền truy cập."
+    },
+    "/academicYears/{yearId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Danh sách năm học độc lập phục vụ quản lý và lọc kỳ lấy ý kiến."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Thông tin các kỳ lấy ý kiến phản hồi."
+    },
+    "/campaigns/{campaignId}/recipients/{recipientId}": {
+      "schema": { "$ref": "#/entities/Recipient" },
+      "description": "Danh sách người nhận riêng biệt của từng kỳ lấy ý kiến."
+    },
+    "/campaigns/{campaignId}/sendLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SendLog" },
+      "description": "Lịch sử gửi email theo từng người và từng đợt."
+    },
+    "/campaigns/{campaignId}/reconciliations/{recId}": {
+      "schema": { "$ref": "#/entities/ReconciliationRecord" },
+      "description": "Lịch sử các lần nhập file Excel đối chiếu phản hồi."
+    },
+    "/systemConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Cấu hình chung của đơn vị và mẫu email."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Nhật ký thao tác hệ thống (chỉ thêm mới)."
+    }
+  }
+}
