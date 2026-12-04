@@ -18,7 +18,7 @@ import type {
 import { parseExcelWorkbook, type ParsedWorkbookData } from '../../utils/exportReports';
 import { autoMapColumns } from '../../utils/validation';
 import { reconcileSurveyResponses } from '../../utils/reconciliation';
-import { OpenStatusText, ResponseStatusText, SendStatusText } from '../StatusLabel';
+import { ResponseStatusText, SendStatusText } from '../StatusLabel';
 
 interface ReconciliationViewProps {
   campaign: Campaign | null;
@@ -238,7 +238,7 @@ export function ReconciliationView({
               checked={isAfterReminderPhase}
               onChange={(e) => setIsAfterReminderPhase(e.target.checked)}
             />
-            Đánh dấu lượt đối chiếu này thuộc giai đoạn sau khi gửi email nhắc lần 2
+            Đánh dấu lượt đối chiếu này thuộc giai đoạn sau khi gửi email nhắc
           </label>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded border border-slate-200 text-xs">
@@ -336,7 +336,6 @@ export function ReconciliationView({
                 <th className="py-3 px-4">Họ và tên</th>
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Trạng thái gửi</th>
-                <th className="py-3 px-4">Trạng thái mở</th>
                 <th className="py-3 px-4">Trạng thái phản hồi</th>
                 <th className="py-3 px-4 text-right">Xác nhận thủ công</th>
               </tr>
@@ -344,7 +343,7 @@ export function ReconciliationView({
             <tbody className="divide-y divide-slate-100 text-sm">
               {paged.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">
+                  <td colSpan={6} className="py-10 text-center text-slate-500">
                     Không có bản ghi nào phù hợp.
                   </td>
                 </tr>
@@ -365,9 +364,6 @@ export function ReconciliationView({
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-700">{r.email}</td>
                     <td className="py-2.5 px-4">
                       <SendStatusText status={r.sendStatus1} />
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <OpenStatusText status={r.openStatus} />
                     </td>
                     <td className="py-2.5 px-4">
                       <ResponseStatusText status={r.responseStatus} />

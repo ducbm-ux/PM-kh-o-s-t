@@ -1571,11 +1571,17 @@ export class MssqlDataRepository {
         const safeSchema = sanitizeMssqlIdentifier(this.config.dbSchema || 'dbo', 'dbo');
 
         for (const t of deleteOrder) {
+          if (!Object.prototype.hasOwnProperty.call(data, t) || data[t] === undefined) {
+            continue;
+          }
           await tx.request().query(`DELETE FROM ${this.tbl(t)}`);
         }
 
         const counts: Record<string, number> = {};
         for (const t of insertOrder) {
+          if (!Object.prototype.hasOwnProperty.call(data, t) || data[t] === undefined) {
+            continue;
+          }
           const rows = data[t];
           if (!rows || rows.length === 0) {
             counts[t] = 0;

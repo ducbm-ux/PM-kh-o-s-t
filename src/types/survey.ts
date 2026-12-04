@@ -550,6 +550,11 @@ export interface WorkerLogRecord {
   createdAt: string;
 }
 
+export type BackupScope = 'all' | 'business_only' | 'operations_only';
+export type BackupFrequency = 'daily' | 'weekly' | 'monthly';
+export type BackupJobStatus = 'idle' | 'running' | 'success' | 'failed';
+export type BackupTriggerType = 'manual' | 'scheduled' | 'pre_restore';
+
 export interface BackupHistoryRecord {
   id: string;
   fileName: string;
@@ -557,8 +562,59 @@ export interface BackupHistoryRecord {
   dbType: string;
   createdBy: string;
   notes: string;
+  status: 'running' | 'success' | 'failed';
+  triggerType: BackupTriggerType;
+  scope: BackupScope;
+  checksumSha256?: string;
+  errorMessage?: string;
+  existsOnDisk?: boolean;
   restoredAt?: string;
   createdAt: string;
+}
+
+export interface BackupConfig {
+  backupDir: string;
+  autoEnabled: boolean;
+  frequency: BackupFrequency;
+  scheduleTime: string; // HH:MM (Asia/Ho_Chi_Minh)
+  weeklyDay: number; // 0 (CN) - 6 (T7)
+  monthlyDay: number; // 1 - 28
+  scope: BackupScope;
+  retentionDays: number;
+  maxRetainedBackups: number;
+  autoPruneEnabled: boolean;
+  lastRunAt?: string;
+  lastRunStatus: BackupJobStatus;
+  lastRunError?: string;
+  lastScheduledKey?: string;
+  updatedAt: string;
+}
+
+export interface BackupStorageInfo {
+  backupDir: string;
+  resolvedDir: string;
+  exists: boolean;
+  writable: boolean;
+  writeError?: string;
+  totalFiles: number;
+  usedBytes: number;
+  diskTotalBytes: number | null;
+  diskFreeBytes: number | null;
+  activeDbType: DatabaseEngineType;
+  backupMethodLabel: string;
+}
+
+export interface BackupValidationManifest {
+  format: string;
+  version?: number;
+  exportedAt: string;
+  exportedBy: string;
+  dbType: string;
+  scope?: BackupScope;
+  notes?: string;
+  checksumSha256?: string;
+  integrityStatus?: 'verified' | 'legacy_unhashed' | 'mismatch';
+  counts: Record<string, number>;
 }
 
 export interface EmailAccountPublicStatus {

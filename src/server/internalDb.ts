@@ -6,7 +6,12 @@ import type {
   AcademicYear,
   AcademicYearStatus,
   AuditLog,
+  BackupConfig,
+  BackupFrequency,
   BackupHistoryRecord,
+  BackupJobStatus,
+  BackupScope,
+  BackupTriggerType,
   Campaign,
   CampaignStatus,
   DataScope,
@@ -101,6 +106,17 @@ export class InternalDb {
         `SELECT COUNT(*) AS cnt FROM users u
          JOIN roles r ON r.id = u.role_id
          WHERE r.code = 'admin'`
+      )
+      .get() as { cnt: number };
+    return Number(row?.cnt || 0);
+  }
+
+  public countActiveAdminUsers(): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE r.code = 'admin' AND u.status = 'active'`
       )
       .get() as { cnt: number };
     return Number(row?.cnt || 0);
@@ -1637,20 +1653,179 @@ export class InternalDb {
     };
   }
 
+  public getBackupConfig(): BackupConfig {
+    const row = this.db
+      .prepare(`SELECT * FROM backup_config WHERE id = 'default' LIMIT 1`)
+      .get() as
+      | {
+          backup_dir: string;
+          auto_enabled: number;
+          frequency: BackupFrequency;
+          schedule_time: string;
+          weekly_day: number;
+          monthly_day: number;
+          scope: BackupScope;
+          retention_days: number;
+          max_retained_backups: number;
+          auto_prune_enabled: number;
+          last_run_at: string | null;
+          last_run_status: BackupJobStatus;
+          last_run_error: string | null;
+          last_scheduled_key: string | null;
+          updated_at: string;
+        }
+      | undefined;
+
+    if (!row) {
+      return {
+        backupDir: '.data/backups',
+        autoEnabled: false,
+        frequency: 'daily',
+        scheduleTime: '02:00',
+        weeklyDay: 0,
+        monthlyDay: 1,
+        scope: 'all',
+        retentionDays: 30,
+        maxRetainedBackups: 15,
+        autoPruneEnabled: false,
+        lastRunStatus: 'idle',
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    return {
+      backupDir: row.backup_dir || '.data/backups',
+      autoEnabled: Boolean(row.auto_enabled),
+      frequency: row.frequency || 'daily',
+      scheduleTime: row.schedule_time || '02:00',
+      weeklyDay: Number(row.weekly_day ?? 0),
+      monthlyDay: Number(row.monthly_day ?? 1),
+      scope: row.scope || 'all',
+      retentionDays: Number(row.retention_days ?? 30),
+      maxRetainedBackups: Number(row.max_retained_backups ?? 15),
+      autoPruneEnabled: Boolean(row.auto_prune_enabled),
+      lastRunAt: row.last_run_at || undefined,
+      lastRunStatus: row.last_run_status || 'idle',
+      lastRunError: row.last_run_error || undefined,
+      lastScheduledKey: row.last_scheduled_key || undefined,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public saveBackupConfig(
+    patch: Partial<
+      Pick<
+        BackupConfig,
+        | 'backupDir'
+        | 'autoEnabled'
+        | 'frequency'
+        | 'scheduleTime'
+        | 'weeklyDay'
+        | 'monthlyDay'
+        | 'scope'
+        | 'retentionDays'
+        | 'maxRetainedBackups'
+        | 'autoPruneEnabled'
+      >
+    >
+  ): BackupConfig {
+    const cur = this.getBackupConfig();
+    const next: BackupConfig = {
+      ...cur,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.db
+      .prepare(
+        `INSERT INTO backup_config (
+          id, backup_dir, auto_enabled, frequency, schedule_time, weekly_day, monthly_day,
+          scope, retention_days, max_retained_backups, auto_prune_enabled,
+          last_run_at, last_run_status, last_run_error, last_scheduled_key, updated_at
+        ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          backup_dir = excluded.backup_dir,
+          auto_enabled = excluded.auto_enabled,
+          frequency = excluded.frequency,
+          schedule_time = excluded.schedule_time,
+          weekly_day = excluded.weekly_day,
+          monthly_day = excluded.monthly_day,
+          scope = excluded.scope,
+          retention_days = excluded.retention_days,
+          max_retained_backups = excluded.max_retained_backups,
+          auto_prune_enabled = excluded.auto_prune_enabled,
+          updated_at = excluded.updated_at`
+      )
+      .run(
+        next.backupDir,
+        next.autoEnabled ? 1 : 0,
+        next.frequency,
+        next.scheduleTime,
+        next.weeklyDay,
+        next.monthlyDay,
+        next.scope,
+        next.retentionDays,
+        next.maxRetainedBackups,
+        next.autoPruneEnabled ? 1 : 0,
+        next.lastRunAt || null,
+        next.lastRunStatus,
+        next.lastRunError || null,
+        next.lastScheduledKey || null,
+        next.updatedAt
+      );
+    return this.getBackupConfig();
+  }
+
+  public updateBackupRunState(state: {
+    lastRunAt?: string;
+    lastRunStatus: BackupJobStatus;
+    lastRunError?: string | null;
+    lastScheduledKey?: string;
+  }): void {
+    const cur = this.getBackupConfig();
+    this.db
+      .prepare(
+        `UPDATE backup_config
+         SET last_run_at = ?,
+             last_run_status = ?,
+             last_run_error = ?,
+             last_scheduled_key = ?,
+             updated_at = ?
+         WHERE id = 'default'`
+      )
+      .run(
+        state.lastRunAt ?? cur.lastRunAt ?? null,
+        state.lastRunStatus,
+        state.lastRunError === null ? null : state.lastRunError ?? cur.lastRunError ?? null,
+        state.lastScheduledKey ?? cur.lastScheduledKey ?? null,
+        new Date().toISOString()
+      );
+  }
+
   public addBackupHistory(entry: {
     fileName: string;
     fileSize: number;
     dbType: string;
     createdBy: string;
     notes: string;
+    status?: 'running' | 'success' | 'failed';
+    triggerType?: BackupTriggerType;
+    scope?: BackupScope;
+    checksumSha256?: string;
+    errorMessage?: string;
     restoredAt?: string;
   }): BackupHistoryRecord {
     const id = `bkp_${crypto.randomBytes(6).toString('hex')}`;
     const now = new Date().toISOString();
+    const status = entry.status || 'success';
+    const triggerType = entry.triggerType || 'manual';
+    const scope = entry.scope || 'all';
+    const checksumSha256 = entry.checksumSha256 || '';
     this.db
       .prepare(
-        `INSERT INTO backup_history (id, file_name, file_size, db_type, created_by, notes, restored_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO backup_history (
+          id, file_name, file_size, db_type, created_by, notes,
+          status, trigger_type, scope, checksum_sha256, error_message, restored_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1659,6 +1834,11 @@ export class InternalDb {
         entry.dbType,
         entry.createdBy,
         entry.notes,
+        status,
+        triggerType,
+        scope,
+        checksumSha256,
+        entry.errorMessage || null,
         entry.restoredAt || null,
         now
       );
@@ -1669,9 +1849,58 @@ export class InternalDb {
       dbType: entry.dbType,
       createdBy: entry.createdBy,
       notes: entry.notes,
+      status,
+      triggerType,
+      scope,
+      checksumSha256: checksumSha256 || undefined,
+      errorMessage: entry.errorMessage,
       restoredAt: entry.restoredAt,
       createdAt: now,
     };
+  }
+
+  public updateBackupHistoryEntry(
+    id: string,
+    patch: {
+      fileName?: string;
+      fileSize?: number;
+      status?: 'running' | 'success' | 'failed';
+      checksumSha256?: string;
+      errorMessage?: string | null;
+      notes?: string;
+    }
+  ): BackupHistoryRecord | null {
+    const sets: string[] = [];
+    const params: (string | number | null)[] = [];
+    if (patch.fileName !== undefined) {
+      sets.push('file_name = ?');
+      params.push(patch.fileName);
+    }
+    if (patch.fileSize !== undefined) {
+      sets.push('file_size = ?');
+      params.push(patch.fileSize);
+    }
+    if (patch.status !== undefined) {
+      sets.push('status = ?');
+      params.push(patch.status);
+    }
+    if (patch.checksumSha256 !== undefined) {
+      sets.push('checksum_sha256 = ?');
+      params.push(patch.checksumSha256);
+    }
+    if (patch.errorMessage !== undefined) {
+      sets.push('error_message = ?');
+      params.push(patch.errorMessage);
+    }
+    if (patch.notes !== undefined) {
+      sets.push('notes = ?');
+      params.push(patch.notes);
+    }
+    if (sets.length > 0) {
+      params.push(id);
+      this.db.prepare(`UPDATE backup_history SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+    }
+    return this.listBackupHistory(200).find((b) => b.id === id) || null;
   }
 
   public markBackupRestored(fileName: string): void {
@@ -1679,6 +1908,14 @@ export class InternalDb {
     this.db
       .prepare(`UPDATE backup_history SET restored_at = ? WHERE file_name = ?`)
       .run(now, fileName);
+  }
+
+  public deleteBackupHistoryByIds(ids: string[]): void {
+    if (ids.length === 0) return;
+    const stmt = this.db.prepare(`DELETE FROM backup_history WHERE id = ?`);
+    for (const id of ids) {
+      stmt.run(id);
+    }
   }
 
   public listBackupHistory(limit = 50): BackupHistoryRecord[] {
@@ -1691,6 +1928,11 @@ export class InternalDb {
       db_type: string;
       created_by: string;
       notes: string;
+      status?: 'running' | 'success' | 'failed';
+      trigger_type?: BackupTriggerType;
+      scope?: BackupScope;
+      checksum_sha256?: string;
+      error_message?: string | null;
       restored_at: string | null;
       created_at: string;
     }[];
@@ -1701,7 +1943,47 @@ export class InternalDb {
       dbType: r.db_type,
       createdBy: r.created_by,
       notes: r.notes,
+      status: r.status || 'success',
+      triggerType: r.trigger_type || 'manual',
+      scope: r.scope || 'all',
+      checksumSha256: r.checksum_sha256 || undefined,
+      errorMessage: r.error_message || undefined,
       restoredAt: r.restored_at || undefined,
+      createdAt: r.created_at,
+    }));
+  }
+
+  public listBackupAuditLogs(limit = 100): AuditLog[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM audit_logs
+         WHERE target_type IN ('backup', 'backup_config')
+            OR action LIKE '%BACKUP%'
+         ORDER BY created_at DESC
+         LIMIT ?`
+      )
+      .all(limit) as {
+      id: string;
+      actor_uid: string;
+      actor_username: string;
+      actor_email: string;
+      action: string;
+      target_type: string;
+      target_id: string;
+      details: string;
+      ip_address: string;
+      created_at: string;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      actorUid: r.actor_uid,
+      actorUsername: r.actor_username || undefined,
+      actorEmail: r.actor_email,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      details: r.details,
+      ipAddress: r.ip_address || undefined,
       createdAt: r.created_at,
     }));
   }

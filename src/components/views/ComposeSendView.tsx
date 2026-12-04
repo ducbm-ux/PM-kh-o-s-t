@@ -44,7 +44,6 @@ import {
 } from '../../utils/reconciliation';
 import { exportTrackingExcel } from '../../utils/exportReports';
 import {
-  OpenStatusText,
   ReminderStatusText,
   ResponseStatusText,
   SendStatusText,
@@ -577,7 +576,7 @@ export function ComposeSendView({
       );
     }
     if (approvedRecipients.length === 0) {
-      onNotify('error', 'Không còn người nhận nào đủ điều kiện gửi email nhắc lần 2.');
+      onNotify('error', 'Không còn người nhận nào đủ điều kiện gửi email nhắc.');
       return;
     }
     setConfirmSendModal({
@@ -701,9 +700,9 @@ export function ComposeSendView({
     { key: 'account', label: 'Cấu hình tài khoản gửi email' },
     { key: 'compose_r1', label: 'Soạn thảo email khảo sát lần 1' },
     { key: 'send_r1', label: 'Gửi email khảo sát lần 1' },
-    { key: 'compose_r2', label: 'Soạn thảo email nhắc lần 2' },
+    { key: 'compose_r2', label: 'Soạn thảo email nhắc' },
     { key: 'filter_unresponded', label: 'Lọc danh sách chưa phản hồi' },
-    { key: 'send_r2', label: 'Gửi email nhắc lần 2' },
+    { key: 'send_r2', label: 'Gửi email nhắc' },
     { key: 'track_r2', label: 'Theo dõi kết quả gửi nhắc' },
   ];
 
@@ -720,14 +719,14 @@ export function ComposeSendView({
             <h3 className="text-base font-semibold text-[#1E293B]">
               {round === 1
                 ? 'Soạn thảo nội dung email khảo sát lần 1'
-                : 'Soạn thảo nội dung email nhắc lần 2'}
+                : 'Soạn thảo nội dung email nhắc'}
             </h3>
             <button
               type="button"
               onClick={() => void onSaveCampaignTemplates(round, tpl)}
               className="px-3 py-1.5 text-xs font-medium text-white bg-[#2563EB] rounded-md hover:bg-blue-700"
             >
-              Lưu mẫu email Lần {round}
+              {round === 1 ? 'Lưu mẫu email Lần 1' : 'Lưu mẫu email nhắc'}
             </button>
           </div>
 
@@ -942,17 +941,8 @@ export function ComposeSendView({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={tpl.enableTrackingPixel !== false}
-                onChange={(e) => setTpl({ ...tpl, enableTrackingPixel: e.target.checked })}
-              />
-              Đính kèm Tracking Pixel tham khảo trạng thái mở email
-            </label>
-
-            {round === 1 && (
+          {round === 1 && (
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded cursor-pointer hover:bg-slate-50">
                 <Paperclip className="w-3.5 h-3.5" />
                 Đính kèm tệp ({attachments.length}/3)
@@ -963,8 +953,8 @@ export function ComposeSendView({
                   className="hidden"
                 />
               </label>
-            )}
-          </div>
+            </div>
+          )}
 
           {round === 1 && attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 text-xs">
@@ -1669,7 +1659,7 @@ export function ComposeSendView({
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-[#1E293B]">
-                Danh sách tự động lọc đủ điều kiện gửi nhắc lần 2 (
+                Danh sách tự động lọc đủ điều kiện gửi email nhắc (
                 {reminderBreakdown.eligibleForReminder.length})
               </h3>
               <button
@@ -1677,7 +1667,7 @@ export function ComposeSendView({
                 onClick={() => setSubTab('send_r2')}
                 className="px-4 py-2 text-xs font-medium text-white bg-[#2563EB] rounded-md hover:bg-blue-700"
               >
-                Chuyển sang Gửi email nhắc lần 2 →
+                Chuyển sang Gửi email nhắc →
               </button>
             </div>
 
@@ -1737,7 +1727,7 @@ export function ComposeSendView({
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <h3 className="text-base font-semibold text-[#1E293B]">
-                Xác nhận &amp; Gửi email nhắc lần 2 (Chưa phản hồi)
+                Xác nhận &amp; Gửi email nhắc (Chưa phản hồi)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Hệ thống tự động rà soát lại dữ liệu phản hồi mới nhất ngay trước khi gửi để loại bỏ người vừa phản hồi.
@@ -1805,7 +1795,7 @@ export function ComposeSendView({
                   <th className="py-2.5 px-3">Đơn vị</th>
                   <th className="py-2.5 px-3">Gửi L1</th>
                   <th className="py-2.5 px-3">Phản hồi</th>
-                  <th className="py-2.5 px-3">Trạng thái nhắc L2</th>
+                  <th className="py-2.5 px-3">Trạng thái nhắc</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1849,13 +1839,13 @@ export function ComposeSendView({
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-base font-semibold text-[#1E293B]">
-              Theo dõi kết quả gửi email nhắc lần 2
+              Theo dõi kết quả gửi email nhắc
             </h3>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={trackR2Filter}
                 onChange={(e) => setTrackR2Filter(e.target.value)}
-                aria-label="Lọc trạng thái nhắc lần 2"
+                aria-label="Lọc trạng thái email nhắc"
                 className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
               >
                 <option value="all">Tất cả trạng thái nhắc</option>
@@ -1874,7 +1864,7 @@ export function ComposeSendView({
                     recipients.filter(
                       (r) => trackR2Filter === 'all' || r.reminderStatus === trackR2Filter
                     ),
-                    `${campaign.code}_nhac_lan_2`
+                    `${campaign.code}_email_nhac`
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-[#0D9488] rounded-md hover:bg-teal-700"
@@ -1892,9 +1882,8 @@ export function ComposeSendView({
                   <th className="py-2.5 px-3">STT</th>
                   <th className="py-2.5 px-3">Họ và tên</th>
                   <th className="py-2.5 px-3">Email</th>
-                  <th className="py-2.5 px-3">Trạng thái mở</th>
                   <th className="py-2.5 px-3">Thời gian gửi nhắc</th>
-                  <th className="py-2.5 px-3">Trạng thái nhắc L2</th>
+                  <th className="py-2.5 px-3">Trạng thái nhắc</th>
                   <th className="py-2.5 px-3">Phản hồi hiện tại</th>
                 </tr>
               </thead>
@@ -1906,9 +1895,6 @@ export function ComposeSendView({
                       <td className="py-2 px-3 tabular-nums text-slate-500">{i + 1}</td>
                       <td className="py-2 px-3 font-medium">{r.fullName}</td>
                       <td className="py-2 px-3 font-mono">{r.email}</td>
-                      <td className="py-2 px-3">
-                        <OpenStatusText status={r.openStatus} />
-                      </td>
                       <td className="py-2 px-3 tabular-nums whitespace-nowrap">
                         {r.reminderSentAt
                           ? new Date(r.reminderSentAt).toLocaleString('vi-VN')

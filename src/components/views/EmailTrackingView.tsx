@@ -21,7 +21,7 @@ import type {
   Recipient,
   SendLog,
 } from '../../types/survey';
-import { OpenStatusText, SendStatusText } from '../StatusLabel';
+import { SendStatusText } from '../StatusLabel';
 import { exportTrackingExcel } from '../../utils/exportReports';
 import { apiClient } from '../../lib/apiClient';
 import { formatEmailProviderLabel } from '../../utils/emailProviders';
@@ -30,7 +30,6 @@ interface EmailTrackingViewProps {
   campaign: Campaign | null;
   recipients: Recipient[];
   sendLogs: SendLog[];
-  onSyncTrackingEvents: () => Promise<void>;
   onReloadCampaignData?: () => Promise<void>;
   onNotify?: (type: 'success' | 'error' | 'info', message: string) => void;
 }
@@ -68,15 +67,12 @@ export function EmailTrackingView({
   campaign,
   recipients,
   sendLogs,
-  onSyncTrackingEvents,
   onReloadCampaignData,
   onNotify,
 }: EmailTrackingViewProps) {
   const [search, setSearch] = useState('');
   const [sendFilter, setSendFilter] = useState('all');
-  const [openFilter, setOpenFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const [syncing, setSyncing] = useState(false);
 
   // Background Dispatch Jobs & Queue State
   const [dispatchJobs, setDispatchJobs] = useState<DispatchJobSnapshot[]>([]);
@@ -217,30 +213,19 @@ export function EmailTrackingView({
     const q = search.trim().toLowerCase();
     return recipients.filter((r) => {
       if (sendFilter !== 'all' && r.sendStatus1 !== sendFilter) return false;
-      if (openFilter !== 'all' && r.openStatus !== openFilter) return false;
       if (!q) return true;
       return r.fullName.toLowerCase().includes(q) || r.email.toLowerCase().includes(q);
     });
-  }, [recipients, search, sendFilter, openFilter]);
+  }, [recipients, search, sendFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  const handleSync = async () => {
-    setSyncing(true);
-    try {
-      await onSyncTrackingEvents();
-      await loadJobsAndLogs(true);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   if (!campaign) {
     return (
       <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-slate-500">
-        Vui lòng chọn kỳ lấy ý kiến để theo dõi tình trạng gửi và mở email.
+        Vui lòng chọn kỳ lấy ý kiến để theo dõi tình trạng gửi email.
       </div>
     );
   }
@@ -257,10 +242,10 @@ export function EmailTrackingView({
         <Info className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
         <div className="text-xs text-slate-600 leading-relaxed space-y-1">
           <div className="font-semibold text-[#1E293B]">
-            Nguyên tắc kỹ thuật theo dõi gửi &amp; mở email
+            Nguyên tắc kỹ thuật theo dõi tình trạng gửi email
           </div>
           <p>
-            Trạng thái <strong>Đã gửi thành công</strong> ghi nhận thư đã được máy chủ SMTP, Gmail API hoặc Microsoft Graph API chấp nhận chuyển đi — không mặc định đồng nghĩa người nhận đã mở hoặc chắc chắn nhận vào hộp thư đến. Các email đang gửi dở khi máy chủ khởi động lại được đánh dấu <strong>Unknown</strong> để Quản trị viên đối chiếu thủ công, tuyệt đối không tự động gửi trùng.
+            Trạng thái <strong>Đã gửi thành công</strong> ghi nhận thư đã được máy chủ SMTP, Gmail API hoặc Microsoft Graph API chấp nhận chuyển đi. Các email đang gửi dở khi máy chủ khởi động lại được đánh dấu <strong>Unknown</strong> để Quản trị viên đối chiếu thủ công, tuyệt đối không tự động gửi trùng.
           </p>
         </div>
       </div>
@@ -565,33 +550,9 @@ export function EmailTrackingView({
             <option value="bounced">Email bị trả lại (Bounce)</option>
             <option value="pending_confirm">Cần đối chiếu / Chờ xác nhận</option>
           </select>
-
-          <select
-            value={openFilter}
-            onChange={(e) => {
-              setOpenFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Lọc trạng thái mở"
-            className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-          >
-            <option value="all">Tất cả trạng thái mở</option>
-            <option value="opened">Đã mở email</option>
-            <option value="not_recorded">Chưa ghi nhận mở email</option>
-            <option value="unknown">Không xác định</option>
-          </select>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleSync}
-            disabled={syncing}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            Cập nhật dữ liệu mở thư
-          </button>
           <button
             type="button"
             onClick={() => void exportTrackingExcel(filtered, campaign.code)}
@@ -609,19 +570,18 @@ export function EmailTrackingView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                <th className="py-3 px-4">STT</th>
+                <th className="py-3 px-4 w-14">STT</th>
                 <th className="py-3 px-4">Họ và tên</th>
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Thời gian gửi</th>
                 <th className="py-3 px-4">Trạng thái gửi</th>
-                <th className="py-3 px-4">Trạng thái mở</th>
                 <th className="py-3 px-4">Chi tiết lỗi / Ghi chú</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {paged.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">
+                  <td colSpan={6} className="py-10 text-center text-slate-500">
                     Không có bản ghi nào khớp với tiêu chí tìm kiếm.
                   </td>
                 </tr>
@@ -638,14 +598,6 @@ export function EmailTrackingView({
                     </td>
                     <td className="py-2.5 px-4">
                       <SendStatusText status={r.sendStatus1} />
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <OpenStatusText status={r.openStatus} />
-                      {r.openedAt && (
-                        <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
-                          {new Date(r.openedAt).toLocaleString('vi-VN')}
-                        </div>
-                      )}
                     </td>
                     <td className="py-2.5 px-4 text-xs text-slate-500 max-w-xs truncate">
                       {r.sendError1 || '—'}

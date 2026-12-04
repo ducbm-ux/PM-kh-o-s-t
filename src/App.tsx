@@ -109,7 +109,7 @@ const ADMIN_SUBMENU_ITEMS: { key: ActiveMenuKey; label: string; icon: typeof Lay
   { key: 'admin_users', label: 'Quản lý tài khoản & Phân quyền', icon: UserCog },
   { key: 'admin_server_db', label: 'Cấu hình Server & Database', icon: Database },
   { key: 'admin_worker', label: 'Giám sát hệ thống & Worker', icon: Activity },
-  { key: 'admin_backup', label: 'Sao lưu & Phục hồi', icon: Archive },
+  { key: 'admin_backup', label: 'Sao lưu và phục hồi', icon: Archive },
 ];
 
 function MainApp() {
@@ -635,47 +635,6 @@ function MainApp() {
       updatedAt: new Date().toISOString(),
     };
     await handleSaveCampaign(updated, false);
-  };
-
-  const handleSyncTrackingEvents = async () => {
-    if (!selectedCampaign) return;
-    try {
-      const data = await apiRequest<{
-        events: { recipientId: string; openedAt?: string; openCount: number }[];
-      }>(`/api/track/campaign/${encodeURIComponent(selectedCampaign.id)}`);
-
-      const openedMap = new Map<string, string>();
-      for (const ev of data.events) {
-        if (ev.openCount > 0 && ev.openedAt) {
-          openedMap.set(ev.recipientId, ev.openedAt);
-        }
-      }
-      const changed: Recipient[] = [];
-      for (const r of activeRecipients) {
-        const openedAt = openedMap.get(r.id);
-        if (openedAt && r.openStatus !== 'opened') {
-          changed.push({
-            ...r,
-            openStatus: 'opened',
-            openedAt,
-            updatedAt: new Date().toISOString(),
-          });
-        }
-      }
-      if (changed.length > 0) {
-        const res = await apiClient.upsertRecipientsBatch(selectedCampaign.id, changed);
-        setRecipientsByCampaign((prev) => ({
-          ...prev,
-          [selectedCampaign.id]: res.recipients,
-        }));
-        notify('success', `Đã cập nhật ${changed.length} lượt mở email mới.`);
-      } else {
-        await loadCampaignSubcollections(selectedCampaign.id);
-        notify('info', 'Không có lượt mở email mới nào thêm từ máy chủ.');
-      }
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Lỗi đồng bộ lượt mở email.');
-    }
   };
 
   const handleApplyReconciliation = async (
@@ -1294,7 +1253,6 @@ function MainApp() {
               campaign={selectedCampaign}
               recipients={activeRecipients}
               sendLogs={activeSendLogs}
-              onSyncTrackingEvents={handleSyncTrackingEvents}
               onReloadCampaignData={reloadCurrentCampaignData}
               onNotify={notify}
             />

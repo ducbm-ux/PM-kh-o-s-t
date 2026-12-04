@@ -5,7 +5,6 @@ import {
   Database,
   Edit3,
   FolderKanban,
-  HardDrive,
   Image as ImageIcon,
   Plus,
   Save,
@@ -134,7 +133,6 @@ export function SettingsView({
   const canDeleteYears = canDeleteAcademicYearByRole(roleCtx);
   const canEditAdminSettings = canManageSystemAndFirebaseConfig(roleCtx);
   const canOpenServerDb = hasPermission(roleCtx, 'admin:server_db');
-  const canOpenBackup = hasPermission(roleCtx, 'admin:backup');
 
   useEffect(() => {
     setForm(systemConfig);
@@ -559,50 +557,26 @@ export function SettingsView({
             </div>
           </form>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <Database className="w-5 h-5 text-[#0D9488]" />
-                <h3 className="text-sm font-semibold text-[#1E293B]">
-                  Lưu trữ tập trung trên máy chủ nội bộ
-                </h3>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Toàn bộ năm học, kỳ lấy ý kiến, danh sách người nhận, hàng đợi gửi email nền và nhật ký kiểm toán được lưu trữ tập trung tại cơ sở dữ liệu máy chủ nội bộ (SQLite / PostgreSQL / MySQL).
-              </p>
-              {canOpenServerDb && onNavigateAdminMenu && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateAdminMenu('admin_server_db')}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#2563EB] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100"
-                >
-                  <Server className="w-4 h-4" />
-                  Mở Cấu hình Server &amp; Database
-                </button>
-              )}
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Database className="w-5 h-5 text-[#0D9488]" />
+              <h3 className="text-sm font-semibold text-[#1E293B]">
+                Lưu trữ tập trung trên máy chủ nội bộ
+              </h3>
             </div>
-
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <HardDrive className="w-5 h-5 text-[#2563EB]" />
-                <h3 className="text-sm font-semibold text-[#1E293B]">
-                  Sao lưu &amp; Phục hồi cơ sở dữ liệu
-                </h3>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Quản trị viên có thể tạo bản sao lưu máy chủ định kỳ, tải tệp JSON về máy hoặc kiểm tra tính hợp lệ và phục hồi lại toàn bộ dữ liệu từ mục Quản trị hệ thống.
-              </p>
-              {canOpenBackup && onNavigateAdminMenu && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateAdminMenu('admin_backup')}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#0D9488] bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100"
-                >
-                  <HardDrive className="w-4 h-4" />
-                  Mở Sao lưu &amp; Phục hồi hệ thống
-                </button>
-              )}
-            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Toàn bộ năm học, kỳ lấy ý kiến, danh sách người nhận, hàng đợi gửi email nền và nhật ký kiểm toán được lưu trữ tập trung tại cơ sở dữ liệu máy chủ nội bộ (SQLite / PostgreSQL / MySQL / MariaDB / SQL Server).
+            </p>
+            {canOpenServerDb && onNavigateAdminMenu && (
+              <button
+                type="button"
+                onClick={() => onNavigateAdminMenu('admin_server_db')}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#2563EB] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100"
+              >
+                <Server className="w-4 h-4" />
+                Mở Cấu hình Server &amp; Database
+              </button>
+            )}
           </div>
         </div>
       )}

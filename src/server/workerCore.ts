@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import type { WorkerStatusSnapshot } from '../types/survey';
 import type { DispatchEngine } from './dispatchEngine';
 import type { InternalDb } from './internalDb';
+import { runScheduledBackupIfDue } from './backupManager';
 import { getUsageDateKey, type OrchestratorDb } from './orchestratorDb';
 
 export class EmailWorkerService {
@@ -14,6 +15,8 @@ export class EmailWorkerService {
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private backupTimer: ReturnType<typeof setInterval> | null = null;
+  private backupInFlight = false;
   private hasLeadership = false;
   private hasBootRecovered = false;
   private lastJobAt: string | null = null;
@@ -62,6 +65,23 @@ export class EmailWorkerService {
         }
       }
     }, 2_000);
+
+    this.backupTimer = setInterval(() => {
+      if (!this.hasLeadership || this.stopped || this.backupInFlight) return;
+      this.backupInFlight = true;
+      void runScheduledBackupIfDue(this.internalDb)
+        .catch((err) => {
+          this.internalDb.addWorkerLog({
+            level: 'error',
+            workerId: this.workerId,
+            message: 'Lỗi kiểm tra lịch sao lưu CSDL tự động',
+            details: err instanceof Error ? err.message : 'Lỗi không xác định',
+          });
+        })
+        .finally(() => {
+          this.backupInFlight = false;
+        });
+    }, 30_000);
 
     return acquired;
   }
@@ -156,6 +176,10 @@ export class EmailWorkerService {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.backupTimer) {
+      clearInterval(this.backupTimer);
+      this.backupTimer = null;
     }
     this.engine.shutdown();
     if (this.hasLeadership) {

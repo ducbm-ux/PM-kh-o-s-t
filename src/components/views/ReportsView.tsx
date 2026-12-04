@@ -155,14 +155,12 @@ export function ReportsView({
         <h3 className="text-sm font-semibold text-[#1E293B] mb-4">
           Bảng tổng hợp các chỉ số thống kê Đảm bảo chất lượng
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 text-sm">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-4 text-sm">
           {[
             ['Tổng người trong danh sách', metrics.totalRecipients],
             ['Tổng email hợp lệ', metrics.validEmailCount],
             ['Email đã gửi (L1)', `${metrics.sentSuccess1} (${metrics.sendSuccessRate}%)`],
             ['Email gửi thất bại (L1)', metrics.sentFailed1 + metrics.bounced1],
-            ['Đã xác nhận mở email', metrics.openedCount],
-            ['Chưa ghi nhận mở email', metrics.notRecordedOpenCount],
             ['Đã phản hồi tổng hợp', `${metrics.respondedCount} (${metrics.responseRate}%)`],
             ['Phản hồi trước nhắc', `${metrics.respondedBeforeReminderCount} (${metrics.responseRateBeforeReminder}%)`],
             ['Phản hồi sau khi nhắc', `${metrics.respondedAfterReminderCount} (+${metrics.additionalResponseRateAfterReminder}%)`],
@@ -203,7 +201,7 @@ export function ReportsView({
                   />
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                   <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Legend verticalAlign="top" height={32} wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="responded" name="Đã phản hồi" fill="#0D9488" stackId="a" />
                   <Bar dataKey="notResponded" name="Chưa phản hồi" fill="#F59E0B" stackId="a" />
                 </BarChart>
@@ -239,7 +237,7 @@ export function ReportsView({
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-[#1E293B]">
-            Tổng hợp danh sách cuối kỳ &amp; Hiệu quả nhắc lần 2
+            Tổng hợp danh sách cuối kỳ &amp; Hiệu quả email nhắc
           </h3>
           <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-md">
             {(
@@ -248,7 +246,7 @@ export function ReportsView({
                 ['after_reminder', 'Phản hồi sau nhắc'],
                 ['not_responded', 'Chưa phản hồi'],
                 ['failed_r1', 'Gửi L1 thất bại'],
-                ['failed_r2', 'Nhắc L2 thất bại'],
+                ['failed_r2', 'Gửi nhắc thất bại'],
               ] as [typeof summaryTab, string][]
             ).map(([key, label]) => (
               <button

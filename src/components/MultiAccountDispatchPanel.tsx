@@ -129,7 +129,9 @@ export function MultiAccountDispatchPanel({
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#2563EB] rounded-md hover:bg-blue-700 disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
-              Lập kế hoạch &amp; Gửi nền Lần {round} ({targetCount})
+              {round === 1
+                ? `Lập kế hoạch & Gửi nền Lần 1 (${targetCount})`
+                : `Lập kế hoạch & Gửi email nhắc (${targetCount})`}
             </button>
           </div>
         </div>

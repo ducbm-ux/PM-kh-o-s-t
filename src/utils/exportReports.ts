@@ -128,12 +128,6 @@ const SEND_STATUS_LABELS: Record<string, string> = {
   pending_confirm: 'Đang chờ xác nhận',
 };
 
-const OPEN_STATUS_LABELS: Record<string, string> = {
-  opened: 'Đã mở email',
-  not_recorded: 'Chưa ghi nhận mở email',
-  unknown: 'Không xác định',
-};
-
 const RESPONSE_STATUS_LABELS: Record<string, string> = {
   responded: 'Đã phản hồi',
   not_responded: 'Chưa phản hồi',
@@ -177,9 +171,8 @@ function addRecipientSheet(
     { header: 'Nhóm đối tượng', key: 'group', width: 18 },
     { header: 'Trạng thái gửi L1', key: 'send1', width: 22 },
     { header: 'Thời gian gửi L1', key: 'sentAt1', width: 22 },
-    { header: 'Trạng thái mở', key: 'openStatus', width: 22 },
     { header: 'Trạng thái phản hồi', key: 'responseStatus', width: 22 },
-    { header: 'Trạng thái nhắc L2', key: 'reminderStatus', width: 24 },
+    { header: 'Trạng thái nhắc', key: 'reminderStatus', width: 24 },
     { header: 'Ghi chú / Lỗi', key: 'notes', width: 28 },
   ];
 
@@ -201,7 +194,6 @@ function addRecipientSheet(
       group: r.group,
       send1: SEND_STATUS_LABELS[r.sendStatus1] ?? r.sendStatus1,
       sentAt1: r.sentAt1 ? new Date(r.sentAt1).toLocaleString('vi-VN') : '',
-      openStatus: OPEN_STATUS_LABELS[r.openStatus] ?? r.openStatus,
       responseStatus: RESPONSE_STATUS_LABELS[r.responseStatus] ?? r.responseStatus,
       reminderStatus: REMINDER_STATUS_LABELS[r.reminderStatus] ?? r.reminderStatus,
       notes: r.sendError1 || r.reminderError || r.notes || '',
@@ -252,18 +244,15 @@ export async function exportFullCampaignExcel(
     ['Số email đã gửi thành công (Lần 1)', metrics.sentSuccess1],
     ['Số email gửi thất bại / Bounce (Lần 1)', metrics.sentFailed1 + metrics.bounced1],
     ['Tỷ lệ gửi email thành công (%)', `${metrics.sendSuccessRate}%`],
-    ['Số email đã xác nhận mở', metrics.openedCount],
-    ['Số email chưa ghi nhận mở', metrics.notRecordedOpenCount],
-    ['Số email không xác định trạng thái mở', metrics.unknownOpenCount],
     ['Tổng số người đã phản hồi', metrics.respondedCount],
     ['Số người phản hồi trước khi nhắc', metrics.respondedBeforeReminderCount],
-    ['Số người phản hồi sau khi nhắc lần 2', metrics.respondedAfterReminderCount],
+    ['Số người phản hồi sau khi nhắc', metrics.respondedAfterReminderCount],
     ['Số người chưa phản hồi', metrics.notRespondedCount],
     ['Số người cần kiểm tra thủ công', metrics.manualCheckCount],
     ['Tỷ lệ phản hồi chung (%)', `${metrics.responseRate}%`],
     ['Tỷ lệ phản hồi trước khi nhắc (%)', `${metrics.responseRateBeforeReminder}%`],
-    ['Số người được gửi email nhắc lần 2 thành công', metrics.reminderSentSuccessCount],
-    ['Số email nhắc lần 2 gửi thất bại', metrics.reminderSentFailedCount],
+    ['Số người được gửi email nhắc thành công', metrics.reminderSentSuccessCount],
+    ['Số email nhắc gửi thất bại', metrics.reminderSentFailedCount],
     ['Tỷ lệ phản hồi bổ sung sau nhắc (%)', `${metrics.additionalResponseRateAfterReminder}%`],
   ];
   summaryRows.forEach(([label, value]) => summaryWs.addRow({ label, value }));
@@ -296,11 +285,6 @@ export async function exportFullCampaignExcel(
   );
   addRecipientSheet(
     wb,
-    'Da_mo_email',
-    recipients.filter((r) => r.openStatus === 'opened')
-  );
-  addRecipientSheet(
-    wb,
     'Da_phan_hoi',
     recipients.filter((r) => r.responseStatus === 'responded')
   );
@@ -316,7 +300,7 @@ export async function exportFullCampaignExcel(
   );
   addRecipientSheet(
     wb,
-    'Nhac_L2_that_bai',
+    'Gui_nhac_that_bai',
     recipients.filter((r) => r.reminderStatus === 'failed')
   );
 
@@ -399,7 +383,7 @@ export async function exportCampaignPdfReport(
     startY: 60,
     styles: { font: 'DejaVuSans', fontSize: 9, cellPadding: 2.5 },
     headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: 'bold' },
-    head: [['Chỉ số thống kê', 'Số lượng / Tỷ lệ', 'Chỉ số nhắc phản hồi (Lần 2)', 'Số lượng / Tỷ lệ']],
+    head: [['Chỉ số thống kê', 'Số lượng / Tỷ lệ', 'Chỉ số nhắc phản hồi', 'Số lượng / Tỷ lệ']],
     body: [
       [
         'Tổng số người trong danh sách',
@@ -410,13 +394,13 @@ export async function exportCampaignPdfReport(
       [
         'Tổng số email hợp lệ',
         String(metrics.validEmailCount),
-        'Đã gửi email nhắc lần 2',
+        'Đã gửi email nhắc',
         String(metrics.reminderSentSuccessCount),
       ],
       [
         'Email đã gửi thành công (L1)',
         `${metrics.sentSuccess1} (${metrics.sendSuccessRate}%)`,
-        'Gửi nhắc lần 2 thất bại',
+        'Gửi email nhắc thất bại',
         String(metrics.reminderSentFailedCount),
       ],
       [
@@ -426,14 +410,14 @@ export async function exportCampaignPdfReport(
         `${metrics.respondedAfterReminderCount} (${metrics.additionalResponseRateAfterReminder}%)`,
       ],
       [
-        'Email đã xác nhận mở',
-        String(metrics.openedCount),
+        'Tổng số người đã phản hồi',
+        `${metrics.respondedCount} (${metrics.responseRate}%)`,
         'Chưa phản hồi sau nhắc',
         String(metrics.stillNotRespondedAfterReminderCount),
       ],
       [
-        'Tổng số người đã phản hồi',
-        `${metrics.respondedCount} (${metrics.responseRate}%)`,
+        'Số người chưa phản hồi',
+        String(metrics.notRespondedCount),
         'Cần kiểm tra thủ công',
         String(metrics.manualCheckCount),
       ],

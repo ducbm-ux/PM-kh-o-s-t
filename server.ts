@@ -50,11 +50,14 @@ import {
 import { sharedMssqlPoolManager } from './src/server/mssqlConnector';
 import {
   createServerBackup,
+  inspectBackupStorage,
+  pruneExpiredBackups,
+  resolveSafeBackupDirectory,
   resolveSafeBackupPath,
   restoreBackupArchive,
   validateBackupArchive,
 } from './src/server/backupManager';
-import type { PermissionKey } from './src/types/survey';
+import type { BackupScope, PermissionKey } from './src/types/survey';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -300,15 +303,43 @@ export function createConfiguredServer(options: {
     return allowed.some((c) => c.id === campaignId);
   }
 
+  // Brute-force login rate limiter (sliding window per IP + username)
+  const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+  const LOGIN_MAX_FAILURES = Math.max(3, Number(process.env.LOGIN_RATE_LIMIT_MAX || 10));
+  const failedLoginAttempts = new Map<string, number[]>();
+  const getLoginAttemptKey = (ip: string | undefined, username: string) =>
+    `${ip || 'unknown'}:${username.trim().toLowerCase()}`;
+  const getRemainingBlockSec = (key: string): number => {
+    const now = Date.now();
+    const recent = (failedLoginAttempts.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    if (recent.length === 0) {
+      failedLoginAttempts.delete(key);
+      return 0;
+    }
+    failedLoginAttempts.set(key, recent);
+    if (recent.length < LOGIN_MAX_FAILURES) return 0;
+    const oldest = recent[0];
+    return Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - oldest)) / 1000));
+  };
+  const recordFailedLogin = (key: string) => {
+    const now = Date.now();
+    const recent = (failedLoginAttempts.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    recent.push(now);
+    failedLoginAttempts.set(key, recent);
+  };
+
   // ==================== HEALTH & AUTHENTICATION ====================
 
   app.get('/api/health', (_req, res) => {
     const worker = workerService.getStatusSnapshot();
+    const srvCfg = internalDb.getServerDbConfigInternal();
     res.json({
       ok: true,
       timestamp: new Date().toISOString(),
       workerStatus: worker.status,
       needsBootstrap: internalDb.countAdminUsers() === 0,
+      activeRuntimeDb: 'sqlite',
+      configuredDbType: srvCfg.dbType,
     });
   });
 
@@ -408,8 +439,19 @@ export function createConfiguredServer(options: {
       return;
     }
 
+    const loginKey = getLoginAttemptKey(req.ip, parsed.data.username);
+    const retryAfterSec = getRemainingBlockSec(loginKey);
+    if (retryAfterSec > 0) {
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ${retryAfterSec} giây.`,
+      });
+      return;
+    }
+
     const result = internalDb.authenticateUser(parsed.data.username, parsed.data.password);
     if (result.ok === false) {
+      recordFailedLogin(loginKey);
       internalDb.addAuditLog({
         actorUid: 'anonymous',
         actorUsername: parsed.data.username,
@@ -423,6 +465,7 @@ export function createConfiguredServer(options: {
       res.status(401).json({ error: result.error });
       return;
     }
+    failedLoginAttempts.delete(loginKey);
 
     const session = internalDb.createSession(result.user.uid, undefined, {
       ip: req.ip,
@@ -591,6 +634,19 @@ export function createConfiguredServer(options: {
       return;
     }
 
+    const targetBeforeUpdate = internalDb.getUserById(req.params.id);
+    if (
+      targetBeforeUpdate &&
+      targetBeforeUpdate.role === 'admin' &&
+      targetBeforeUpdate.status === 'active' &&
+      parsed.data.roleId &&
+      parsed.data.roleId !== 'role_admin' &&
+      internalDb.countActiveAdminUsers() <= 1
+    ) {
+      res.status(400).json({ error: 'Không thể hạ quyền Quản trị viên đang hoạt động cuối cùng của hệ thống.' });
+      return;
+    }
+
     try {
       const updated = internalDb.updateUser(req.params.id, {
         ...parsed.data,
@@ -664,6 +720,14 @@ export function createConfiguredServer(options: {
         return;
       }
       const nextStatus = target.status === 'active' ? 'locked' : 'active';
+      if (
+        nextStatus === 'locked' &&
+        target.role === 'admin' &&
+        internalDb.countActiveAdminUsers() <= 1
+      ) {
+        res.status(400).json({ error: 'Không thể khóa Quản trị viên đang hoạt động cuối cùng của hệ thống.' });
+        return;
+      }
       const updated = internalDb.updateUser(target.uid, { status: nextStatus });
       internalDb.addAuditLog({
         actorUid: req.authUser!.uid,
@@ -950,20 +1014,138 @@ export function createConfiguredServer(options: {
 
   // ==================== ADMIN: BACKUP & RESTORE ====================
 
+  const buildBackupDashboardPayload = () => {
+    const config = internalDb.getBackupConfig();
+    const storage = inspectBackupStorage(internalDb, config.backupDir);
+    const backups = internalDb.listBackupHistory(100).map((b) => {
+      let existsOnDisk = false;
+      try {
+        const p = resolveSafeBackupPath(b.fileName, config.backupDir);
+        existsOnDisk = fs.existsSync(p);
+      } catch {
+        existsOnDisk = false;
+      }
+      return { ...b, existsOnDisk };
+    });
+    const backupAuditLogs = internalDb.listBackupAuditLogs(100);
+    return { backups, config, storage, backupAuditLogs };
+  };
+
   app.get('/api/admin/backups', requireAuth(), requirePermission('admin:backup'), (_req, res) => {
-    res.json({ backups: internalDb.listBackupHistory(50) });
+    res.json(buildBackupDashboardPayload());
   });
+
+  app.get(
+    '/api/admin/backups/config',
+    requireAuth(),
+    requirePermission('admin:backup'),
+    (_req, res) => {
+      const config = internalDb.getBackupConfig();
+      const storage = inspectBackupStorage(internalDb, config.backupDir);
+      res.json({ config, storage });
+    }
+  );
+
+  app.put(
+    '/api/admin/backups/config',
+    requireAuth(),
+    requirePermission('admin:backup'),
+    (req: AuthedRequest, res) => {
+      const schema = z.object({
+        backupDir: z.string().trim().min(1, 'Đường dẫn thư mục sao lưu không được để trống.').max(300),
+        autoEnabled: z.boolean(),
+        frequency: z.enum(['daily', 'weekly', 'monthly']),
+        scheduleTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ chạy phải theo định dạng HH:MM (00:00 - 23:59).'),
+        weeklyDay: z.number().int().min(0).max(6),
+        monthlyDay: z.number().int().min(1).max(28),
+        scope: z.enum(['all', 'business_only', 'operations_only']),
+        retentionDays: z.number().int().min(1).max(3650),
+        maxRetainedBackups: z.number().int().min(1).max(500),
+        autoPruneEnabled: z.boolean(),
+        confirmAutoPrune: z.boolean().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Cấu hình sao lưu không hợp lệ.' });
+        return;
+      }
+
+      const currentCfg = internalDb.getBackupConfig();
+      if (parsed.data.autoPruneEnabled && !currentCfg.autoPruneEnabled && parsed.data.confirmAutoPrune !== true) {
+        res.status(400).json({
+          error: 'Vui lòng xác nhận cảnh báo trước khi bật tự động dọn bản sao lưu cũ theo chính sách lưu trữ.',
+        });
+        return;
+      }
+
+      try {
+        resolveSafeBackupDirectory(parsed.data.backupDir);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Đường dẫn thư mục sao lưu không hợp lệ.',
+        });
+        return;
+      }
+
+      const storageCheck = inspectBackupStorage(internalDb, parsed.data.backupDir);
+      if (!storageCheck.writable) {
+        res.status(400).json({
+          error:
+            storageCheck.writeError ||
+            'Không thể ghi vào thư mục sao lưu trên máy chủ. Vui lòng kiểm tra phân quyền hệ thống tệp.',
+        });
+        return;
+      }
+
+      const { confirmAutoPrune: _confirm, ...configPatch } = parsed.data;
+      const saved = internalDb.saveBackupConfig(configPatch);
+      const storage = inspectBackupStorage(internalDb, saved.backupDir);
+
+      internalDb.addAuditLog({
+        actorUid: req.authUser!.uid,
+        actorUsername: req.authUser!.username,
+        actorEmail: req.authUser!.email,
+        action: 'UPDATE_BACKUP_CONFIG',
+        targetType: 'backup_config',
+        targetId: 'default',
+        details: `Cập nhật cấu hình sao lưu: dir="${saved.backupDir}", auto=${saved.autoEnabled ? 'bật' : 'tắt'} (${saved.frequency} ${saved.scheduleTime}), phạm vi=${saved.scope}, lưu tối đa=${saved.retentionDays} ngày / ${saved.maxRetainedBackups} bản, autoPrune=${saved.autoPruneEnabled ? 'bật' : 'tắt'}.`,
+        ipAddress: req.ip,
+      });
+
+      res.json({
+        ok: true,
+        config: saved,
+        storage,
+        backupAuditLogs: internalDb.listBackupAuditLogs(100),
+        message: 'Đã lưu cấu hình lưu trữ và lịch sao lưu tự động trên máy chủ.',
+      });
+    }
+  );
 
   app.post(
     '/api/admin/backups/create',
     requireAuth(),
     requirePermission('admin:backup'),
     async (req: AuthedRequest, res) => {
+      const scopeRaw = req.body?.scope;
+      let scope: BackupScope | undefined;
+      if (scopeRaw !== undefined) {
+        if (scopeRaw !== 'all' && scopeRaw !== 'business_only' && scopeRaw !== 'operations_only') {
+          res.status(400).json({ error: 'Phạm vi dữ liệu sao lưu không hợp lệ.' });
+          return;
+        }
+        scope = scopeRaw;
+      }
+
       try {
         const notes = String(req.body?.notes || '').trim();
         const record = await createServerBackup(internalDb, {
           createdBy: req.authUser!.username,
           notes,
+          scope,
+          triggerType: 'manual',
         });
         internalDb.addAuditLog({
           actorUid: req.authUser!.uid,
@@ -972,15 +1154,65 @@ export function createConfiguredServer(options: {
           action: 'CREATE_BACKUP',
           targetType: 'backup',
           targetId: record.fileName,
-          details: `Tạo bản sao lưu ${record.fileName} (${record.fileSize} bytes)`,
+          details: `Tạo bản sao lưu thủ công ${record.fileName} (phạm vi: ${record.scope}, động cơ: ${record.dbType}, kích thước: ${record.fileSize} bytes)`,
           ipAddress: req.ip,
         });
-        res.json({ ok: true, backup: record, backups: internalDb.listBackupHistory(50) });
-      } catch (err) {
-        res.status(500).json({
-          error: err instanceof Error ? err.message : 'Tạo bản sao lưu thất bại.',
+        res.json({
+          ok: true,
+          backup: record,
+          ...buildBackupDashboardPayload(),
         });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Tạo bản sao lưu thất bại.';
+        internalDb.addAuditLog({
+          actorUid: req.authUser!.uid,
+          actorUsername: req.authUser!.username,
+          actorEmail: req.authUser!.email,
+          action: 'CREATE_BACKUP_FAILED',
+          targetType: 'backup',
+          targetId: 'manual',
+          details: `Tạo bản sao lưu thất bại: ${msg}`,
+          ipAddress: req.ip,
+        });
+        res.status(500).json({ error: msg });
       }
+    }
+  );
+
+  app.post(
+    '/api/admin/backups/prune',
+    requireAuth(),
+    requirePermission('admin:backup'),
+    (req: AuthedRequest, res) => {
+      if (req.body?.confirmPrune !== true) {
+        res.status(400).json({
+          error: 'Bắt buộc xác nhận trước khi xóa các bản sao lưu đã hết hạn chính sách lưu trữ.',
+        });
+        return;
+      }
+      const outcome = pruneExpiredBackups(internalDb);
+      internalDb.addAuditLog({
+        actorUid: req.authUser!.uid,
+        actorUsername: req.authUser!.username,
+        actorEmail: req.authUser!.email,
+        action: 'PRUNE_BACKUPS',
+        targetType: 'backup',
+        targetId: 'retention_policy',
+        details:
+          outcome.deletedCount > 0
+            ? `Đã dọn ${outcome.deletedCount} bản sao lưu quá hạn lưu trữ: ${outcome.deletedFiles.join(', ')}`
+            : 'Kiểm tra chính sách lưu trữ: không có bản sao lưu nào vượt quá cả số ngày và số lượng giữ lại.',
+        ipAddress: req.ip,
+      });
+      res.json({
+        ok: true,
+        ...outcome,
+        ...buildBackupDashboardPayload(),
+        message:
+          outcome.deletedCount > 0
+            ? `Đã dọn ${outcome.deletedCount} bản sao lưu hết hạn theo chính sách lưu trữ.`
+            : 'Không có bản sao lưu nào đủ điều kiện xóa (các bản trong giới hạn ngày/số lượng vẫn được giữ an toàn).',
+      });
     }
   );
 
@@ -988,18 +1220,27 @@ export function createConfiguredServer(options: {
     '/api/admin/backups/:fileName/download',
     requireAuth(),
     requirePermission('admin:backup'),
-    (req, res) => {
+    (req: AuthedRequest, res) => {
       try {
-        const filePath = resolveSafeBackupPath(req.params.fileName);
+        const cfg = internalDb.getBackupConfig();
+        const filePath = resolveSafeBackupPath(req.params.fileName, cfg.backupDir);
         if (!fs.existsSync(filePath)) {
           res.status(404).json({ error: 'Không tìm thấy tệp sao lưu trên máy chủ.' });
           return;
         }
+        const baseName = path.basename(filePath);
+        internalDb.addAuditLog({
+          actorUid: req.authUser!.uid,
+          actorUsername: req.authUser!.username,
+          actorEmail: req.authUser!.email,
+          action: 'DOWNLOAD_BACKUP',
+          targetType: 'backup',
+          targetId: baseName,
+          details: `Tải xuống tệp sao lưu ${baseName}`,
+          ipAddress: req.ip,
+        });
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename="${path.basename(filePath)}"`
-        );
+        res.setHeader('Content-Disposition', `attachment; filename="${baseName}"`);
         res.send(fs.readFileSync(filePath));
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Tên tệp không hợp lệ.' });
@@ -1013,18 +1254,25 @@ export function createConfiguredServer(options: {
     requirePermission('admin:backup'),
     (req, res) => {
       try {
+        const cfg = internalDb.getBackupConfig();
         let rawPayload: unknown = req.body?.payload;
+        let expectedChecksum: string | undefined;
         if (!rawPayload && req.body?.fileName) {
-          const filePath = resolveSafeBackupPath(String(req.body.fileName));
+          const fileName = String(req.body.fileName);
+          const filePath = resolveSafeBackupPath(fileName, cfg.backupDir);
           if (!fs.existsSync(filePath)) {
-            res.status(404).json({ valid: false, error: 'Không tìm thấy tệp sao lưu.' });
+            res.status(404).json({ valid: false, error: 'Không tìm thấy tệp sao lưu trên máy chủ.' });
             return;
+          }
+          const rec = internalDb.listBackupHistory(200).find((b) => b.fileName === fileName);
+          if (rec?.checksumSha256) {
+            expectedChecksum = rec.checksumSha256;
           }
           rawPayload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
         }
-        const check = validateBackupArchive(rawPayload);
+        const check = validateBackupArchive(rawPayload, { expectedChecksum });
         if (!check.valid) {
-          res.status(400).json({ valid: false, error: check.error });
+          res.status(400).json({ valid: false, error: check.error, manifest: check.manifest });
           return;
         }
         res.json({ valid: true, manifest: check.manifest });
@@ -1049,22 +1297,47 @@ export function createConfiguredServer(options: {
         return;
       }
 
+      const sourceFileName = req.body?.fileName ? String(req.body.fileName) : undefined;
       try {
+        const cfg = internalDb.getBackupConfig();
         let rawPayload: unknown = req.body?.payload;
-        const sourceFileName = req.body?.fileName ? String(req.body.fileName) : undefined;
+        let expectedChecksum: string | undefined;
         if (!rawPayload && sourceFileName) {
-          const filePath = resolveSafeBackupPath(sourceFileName);
+          const filePath = resolveSafeBackupPath(sourceFileName, cfg.backupDir);
           if (!fs.existsSync(filePath)) {
-            res.status(404).json({ error: 'Không tìm thấy tệp sao lưu.' });
+            res.status(404).json({ error: 'Không tìm thấy tệp sao lưu trên máy chủ.' });
             return;
+          }
+          const rec = internalDb.listBackupHistory(200).find((b) => b.fileName === sourceFileName);
+          if (rec?.checksumSha256) {
+            expectedChecksum = rec.checksumSha256;
           }
           rawPayload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
         }
-        const check = validateBackupArchive(rawPayload);
+        const check = validateBackupArchive(rawPayload, { expectedChecksum });
         if (!check.valid || !check.payload) {
+          internalDb.addAuditLog({
+            actorUid: req.authUser!.uid,
+            actorUsername: req.authUser!.username,
+            actorEmail: req.authUser!.email,
+            action: 'RESTORE_BACKUP_FAILED',
+            targetType: 'backup',
+            targetId: sourceFileName || 'uploaded_json',
+            details: `Kiểm tra trước phục hồi thất bại: ${check.error || 'Tệp không hợp lệ'}`,
+            ipAddress: req.ip,
+          });
           res.status(400).json({ error: check.error || 'Tệp sao lưu không hợp lệ.' });
           return;
         }
+
+        // Create an automatic pre-restore safety snapshot before overwriting active database tables
+        const safetyBackup = await createServerBackup(internalDb, {
+          createdBy: req.authUser!.username,
+          triggerType: 'pre_restore',
+          scope: 'all',
+          notes: `Bản sao lưu an toàn tự động trước khi phục hồi từ ${sourceFileName || 'tệp JSON tải lên'}`,
+        });
+
         const result = await restoreBackupArchive(internalDb, check.payload, sourceFileName);
         internalDb.addAuditLog({
           actorUid: req.authUser!.uid,
@@ -1073,19 +1346,31 @@ export function createConfiguredServer(options: {
           action: 'RESTORE_BACKUP',
           targetType: 'backup',
           targetId: sourceFileName || 'uploaded_json',
-          details: `Phục hồi dữ liệu thành công (${result.restoredCounts.campaigns ?? result.restoredCounts.surveyPeriods ?? 0} kỳ khảo sát, ${result.restoredCounts.recipients ?? 0} người nhận)`,
+          details: `Phục hồi dữ liệu thành công (phạm vi: ${check.manifest?.scope || 'all'}, ${
+            result.restoredCounts.surveyPeriods ?? 0
+          } kỳ khảo sát, ${result.restoredCounts.recipients ?? 0} người nhận). Đã tạo bản an toàn trước phục hồi: ${safetyBackup.fileName}.`,
           ipAddress: req.ip,
         });
         res.json({
           ok: true,
           restoredCounts: result.restoredCounts,
-          backups: internalDb.listBackupHistory(50),
-          message: 'Đã phục hồi dữ liệu từ bản sao lưu thành công.',
+          safetyBackup,
+          ...buildBackupDashboardPayload(),
+          message: `Đã phục hồi dữ liệu thành công và lưu bản an toàn trước phục hồi (${safetyBackup.fileName}).`,
         });
       } catch (err) {
-        res.status(500).json({
-          error: err instanceof Error ? err.message : 'Phục hồi dữ liệu thất bại.',
+        const msg = err instanceof Error ? err.message : 'Phục hồi dữ liệu thất bại.';
+        internalDb.addAuditLog({
+          actorUid: req.authUser!.uid,
+          actorUsername: req.authUser!.username,
+          actorEmail: req.authUser!.email,
+          action: 'RESTORE_BACKUP_FAILED',
+          targetType: 'backup',
+          targetId: sourceFileName || 'uploaded_json',
+          details: `Phục hồi dữ liệu thất bại: ${msg}`,
+          ipAddress: req.ip,
         });
+        res.status(500).json({ error: msg });
       }
     }
   );
@@ -1101,16 +1386,31 @@ export function createConfiguredServer(options: {
     requireAuth(),
     requirePermission('settings:years'),
     (req: AuthedRequest, res) => {
-      const y = req.body;
-      if (!y?.id || !y?.code || !y?.name) {
-        res.status(400).json({ error: 'Thiếu thông tin năm học.' });
+      const schema = z
+        .object({
+          id: z.string().min(1).max(128),
+          code: z.string().min(1).max(64),
+          name: z.string().min(1).max(150),
+          startDate: z.string().min(4).max(32),
+          endDate: z.string().min(4).max(32),
+          status: z.enum(['active', 'closed']).default('active'),
+          isDefault: z.boolean().default(false),
+          notes: z.string().max(1000).default(''),
+          ownerId: z.string().max(128).optional(),
+          department: z.string().max(200).optional(),
+        })
+        .passthrough();
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Thông tin năm học không hợp lệ.' });
         return;
       }
+      const y = parsed.data;
       const saved = internalDb.saveAcademicYear({
         ...y,
         ownerId: y.ownerId || req.authUser!.uid,
         department: y.department || req.authUser!.department || '',
-      });
+      } as Parameters<typeof internalDb.saveAcademicYear>[0]);
       internalDb.addAuditLog({
         actorUid: req.authUser!.uid,
         actorUsername: req.authUser!.username,
@@ -1182,11 +1482,23 @@ export function createConfiguredServer(options: {
     requireAuth(),
     requirePermission('settings:campaigns', 'email:compose'),
     (req: AuthedRequest, res) => {
-      const c = req.body;
-      if (!c?.id || !c?.code || !c?.name) {
-        res.status(400).json({ error: 'Thiếu thông tin kỳ lấy ý kiến.' });
+      const schema = z
+        .object({
+          id: z.string().min(1).max(128),
+          code: z.string().min(1).max(64),
+          name: z.string().min(1).max(250),
+          academicYearId: z.string().max(128).optional(),
+          academicYearName: z.string().max(150).optional(),
+          status: z.enum(['draft', 'active', 'paused', 'completed']).optional(),
+          surveyUrl: z.string().max(500).optional(),
+        })
+        .passthrough();
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Dữ liệu kỳ lấy ý kiến không hợp lệ.' });
         return;
       }
+      const c = parsed.data;
       const existing = internalDb.getCampaignById(c.id);
       if (existing && !canAccessCampaign(req, existing.id)) {
         res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa kỳ lấy ý kiến ngoài phạm vi phân công.' });
@@ -1194,9 +1506,13 @@ export function createConfiguredServer(options: {
       }
       const saved = internalDb.saveCampaign({
         ...c,
-        ownerId: existing?.ownerId || c.ownerId || req.authUser!.uid,
-        department: c.department ?? existing?.department ?? req.authUser!.department ?? '',
-      });
+        ownerId: existing?.ownerId || (typeof c.ownerId === 'string' ? c.ownerId : '') || req.authUser!.uid,
+        department:
+          (typeof c.department === 'string' ? c.department : undefined) ??
+          existing?.department ??
+          req.authUser!.department ??
+          '',
+      } as Parameters<typeof internalDb.saveCampaign>[0]);
       internalDb.addAuditLog({
         actorUid: req.authUser!.uid,
         actorUsername: req.authUser!.username,
@@ -1316,7 +1632,25 @@ export function createConfiguredServer(options: {
     requireAuth(),
     requirePermission('settings:system', 'email:compose'),
     (req: AuthedRequest, res) => {
-      const saved = internalDb.saveSystemConfig(req.body);
+      const schema = z
+        .object({
+          organizationName: z.string().min(1).max(250),
+          departmentName: z.string().max(250).default(''),
+          logoDataUrl: z.string().max(2_000_000).default(''),
+          retentionDays: z.number().int().min(1).max(3650).default(365),
+          savedTemplates: z.array(z.any()).default([]),
+          updatedAt: z.string().optional(),
+        })
+        .passthrough();
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Thông số cấu hình hệ thống không hợp lệ.' });
+        return;
+      }
+      const saved = internalDb.saveSystemConfig({
+        ...parsed.data,
+        updatedAt: parsed.data.updatedAt || new Date().toISOString(),
+      } as unknown as Parameters<typeof internalDb.saveSystemConfig>[0]);
       internalDb.addAuditLog({
         actorUid: req.authUser!.uid,
         actorUsername: req.authUser!.username,
@@ -2646,7 +2980,11 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API endpoint không tồn tại.' });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

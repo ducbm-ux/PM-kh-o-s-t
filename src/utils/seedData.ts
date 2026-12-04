@@ -51,7 +51,7 @@ export const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
     },
     {
       id: 'tpl-r2-default',
-      name: 'Mẫu thư nhắc phản hồi chuẩn (Lần 2)',
+      name: 'Mẫu thư nhắc phản hồi chuẩn',
       round: 2,
       subject: DEFAULT_TEMPLATE_ROUND2.subject,
       htmlBody: DEFAULT_TEMPLATE_ROUND2.htmlBody,

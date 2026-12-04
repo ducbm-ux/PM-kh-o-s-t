@@ -416,6 +416,32 @@ const SQLITE_MIGRATIONS: MigrationDef[] = [
       `);
     },
   },
+  {
+    version: '004',
+    name: 'backup_config_and_tracking',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS backup_config (
+          id TEXT PRIMARY KEY,
+          backup_dir TEXT NOT NULL DEFAULT '.data/backups',
+          auto_enabled INTEGER NOT NULL DEFAULT 0,
+          frequency TEXT NOT NULL DEFAULT 'daily',
+          schedule_time TEXT NOT NULL DEFAULT '02:00',
+          weekly_day INTEGER NOT NULL DEFAULT 0,
+          monthly_day INTEGER NOT NULL DEFAULT 1,
+          scope TEXT NOT NULL DEFAULT 'all',
+          retention_days INTEGER NOT NULL DEFAULT 30,
+          max_retained_backups INTEGER NOT NULL DEFAULT 15,
+          auto_prune_enabled INTEGER NOT NULL DEFAULT 0,
+          last_run_at TEXT,
+          last_run_status TEXT NOT NULL DEFAULT 'idle',
+          last_run_error TEXT,
+          last_scheduled_key TEXT,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
@@ -504,6 +530,11 @@ export function runSqliteMigrations(
   ensureColumn(db, 'server_db_config', 'db_instance', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'server_db_config', 'db_auth_type', "TEXT NOT NULL DEFAULT 'sql'");
   ensureColumn(db, 'server_db_config', 'db_trust_server_certificate', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'backup_history', 'status', "TEXT NOT NULL DEFAULT 'success'");
+  ensureColumn(db, 'backup_history', 'trigger_type', "TEXT NOT NULL DEFAULT 'manual'");
+  ensureColumn(db, 'backup_history', 'scope', "TEXT NOT NULL DEFAULT 'all'");
+  ensureColumn(db, 'backup_history', 'checksum_sha256', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'backup_history', 'error_message', 'TEXT');
 
   // Seed default RBAC roles idempotently
   const now = new Date().toISOString();
@@ -539,6 +570,17 @@ export function runSqliteMigrations(
       JSON.stringify(DEFAULT_SYSTEM_CONFIG.savedTemplates),
       now
     );
+  }
+
+  // Seed default backup_config if empty
+  const bkpCfgCnt = db.prepare(`SELECT COUNT(*) AS cnt FROM backup_config`).get() as { cnt: number };
+  if (Number(bkpCfgCnt?.cnt || 0) === 0) {
+    db.prepare(
+      `INSERT INTO backup_config (
+        id, backup_dir, auto_enabled, frequency, schedule_time, weekly_day, monthly_day,
+        scope, retention_days, max_retained_backups, auto_prune_enabled, last_run_status, updated_at
+      ) VALUES ('default', '.data/backups', 0, 'daily', '02:00', 0, 1, 'all', 30, 15, 0, 'idle', ?)`
+    ).run(now);
   }
 
   // Seed default server_db_config if empty

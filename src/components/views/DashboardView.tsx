@@ -17,7 +17,6 @@ import {
   CheckCircle2,
   Clock,
   MailCheck,
-  MailOpen,
   Send,
   TrendingUp,
   Users,
@@ -54,7 +53,6 @@ export function DashboardView({
   const sendAndResponseBarData = [
     { name: 'Danh sách hợp lệ', value: metrics.validEmailCount, fill: '#475569' },
     { name: 'Đã gửi thành công', value: metrics.sentSuccess1, fill: '#2563EB' },
-    { name: 'Xác nhận mở', value: metrics.openedCount, fill: '#0D9488' },
     { name: 'Đã phản hồi', value: metrics.respondedCount, fill: '#16A34A' },
     { name: 'Chưa phản hồi', value: metrics.notRespondedCount, fill: '#F59E0B' },
     { name: 'Gửi thất bại', value: metrics.sentFailed1 + metrics.bounced1, fill: '#DC2626' },
@@ -88,13 +86,6 @@ export function DashboardView({
       sub: `${metrics.bounced1} bị trả lại (Bounce)`,
       icon: XCircle,
       tone: 'text-[#DC2626]',
-    },
-    {
-      label: 'Email xác nhận đã mở',
-      value: metrics.openedCount,
-      sub: `${metrics.unknownOpenCount} chưa xác định`,
-      icon: MailOpen,
-      tone: 'text-[#0D9488]',
     },
     {
       label: 'Số người đã phản hồi',
@@ -161,14 +152,20 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* 8 Primary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((card) => {
+      {/* 7 Primary KPI Cards (4 + 3 balanced rows) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
+        {statCards.map((card, idx) => {
           const Icon = card.icon;
+          const colSpanCls =
+            idx < 4
+              ? 'lg:col-span-3'
+              : idx === 6
+              ? 'sm:col-span-2 lg:col-span-4'
+              : 'lg:col-span-4';
           return (
             <div
               key={card.label}
-              className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between gap-2"
+              className={`bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between gap-2 ${colSpanCls}`}
             >
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-medium text-slate-500">{card.label}</span>
@@ -183,12 +180,12 @@ export function DashboardView({
         })}
       </div>
 
-      {/* Reminder Round 2 Effectiveness Strip */}
+      {/* Reminder Effectiveness Strip */}
       <div className="bg-white border border-slate-200 rounded-lg p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
           <div>
             <h3 className="text-sm font-semibold text-[#1E293B]">
-              Hiệu quả tự động lọc &amp; gửi email nhắc lần 2
+              Hiệu quả tự động lọc &amp; gửi email nhắc
             </h3>
             <p className="text-xs text-slate-500">
               So sánh tỷ lệ phản hồi trước và sau khi gửi nhắc cho nhóm chưa phản hồi
@@ -219,13 +216,13 @@ export function DashboardView({
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Đã gửi nhắc Lần 2</div>
+            <div className="text-xs text-slate-500">Đã gửi email nhắc</div>
             <div className="text-lg font-bold text-[#2563EB] tabular-nums mt-1">
               {metrics.reminderTargetCount}
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Nhắc L2 thành công / lỗi</div>
+            <div className="text-xs text-slate-500">Gửi nhắc thành công / lỗi</div>
             <div className="text-lg font-bold text-[#1E293B] tabular-nums mt-1">
               {metrics.reminderSentSuccessCount} /{' '}
               <span className="text-[#DC2626]">{metrics.reminderSentFailedCount}</span>

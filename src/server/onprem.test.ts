@@ -418,3 +418,136 @@ test('server-db config test, automatic rollback on unreachable DB, and backup/re
     await ctx.cleanup();
   }
 });
+
+test('health telemetry, last-active-admin protection, payload validation, and login rate limiting', async () => {
+  const ctx = await startTestServer();
+  try {
+    const health = await ctx.req('/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.activeRuntimeDb, 'sqlite');
+    assert.equal(health.data.configuredDbType, 'sqlite');
+
+    const boot = await ctx.req('/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: {
+        username: 'sole.admin',
+        fullName: 'Sole Admin',
+        email: 'sole.admin@university.edu.vn',
+        department: 'ĐBCL',
+        password: 'AdminPass#2026',
+      },
+    });
+    assert.equal(boot.status, 200);
+    const admin1Token = boot.data.token as string;
+    const admin1Uid = boot.data.user.uid as string;
+
+    // Create a second admin to test protecting the last active admin via another admin
+    const secondAdmin = await ctx.req('/api/admin/users', {
+      method: 'POST',
+      token: admin1Token,
+      body: {
+        username: 'second.admin',
+        fullName: 'Second Admin',
+        email: 'second.admin@university.edu.vn',
+        department: 'ĐBCL',
+        roleId: 'role_admin',
+        dataScope: 'all',
+        password: 'SecondAdmin#2026',
+        mustChangePassword: false,
+      },
+    });
+    assert.equal(secondAdmin.status, 200);
+    const admin2Uid = secondAdmin.data.user.uid as string;
+    const admin2Login = await ctx.req('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'second.admin', password: 'SecondAdmin#2026' },
+    });
+    const admin2Token = admin2Login.data.token as string;
+
+    // Lock second.admin first (2 -> 1 active admin remains)
+    const lockSecond = await ctx.req(`/api/admin/users/${admin2Uid}/toggle-lock`, {
+      method: 'POST',
+      token: admin1Token,
+    });
+    assert.equal(lockSecond.status, 200);
+
+    // Unlock second.admin and acquire a fresh session (locking revoked prior session)
+    await ctx.req(`/api/admin/users/${admin2Uid}/toggle-lock`, {
+      method: 'POST',
+      token: admin1Token,
+    });
+    const admin2Relogin = await ctx.req('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'second.admin', password: 'SecondAdmin#2026' },
+    });
+    assert.equal(admin2Relogin.status, 200);
+    const activeAdmin2Token = admin2Relogin.data.token as string;
+    const demoteAdmin1 = await ctx.req(`/api/admin/users/${admin1Uid}`, {
+      method: 'PUT',
+      token: activeAdmin2Token,
+      body: { roleId: 'role_staff' },
+    });
+    assert.equal(demoteAdmin1.status, 200);
+
+    // Now admin2 is the last active admin; even if another user had admin:users permission, locking or demoting admin2 is blocked
+    const staffAdminManager = await ctx.req('/api/admin/users', {
+      method: 'POST',
+      token: activeAdmin2Token,
+      body: {
+        username: 'user.mgr',
+        fullName: 'User Manager',
+        email: 'user.mgr@university.edu.vn',
+        department: 'ĐBCL',
+        roleId: 'role_staff',
+        customPermissions: ['admin:users'],
+        dataScope: 'all',
+        password: 'UserMgrPass#2026',
+        mustChangePassword: false,
+      },
+    });
+    assert.equal(staffAdminManager.status, 200);
+    const mgrLogin = await ctx.req('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'user.mgr', password: 'UserMgrPass#2026' },
+    });
+    const mgrToken = mgrLogin.data.token as string;
+
+    const lockLastAdmin = await ctx.req(`/api/admin/users/${admin2Uid}/toggle-lock`, {
+      method: 'POST',
+      token: mgrToken,
+    });
+    assert.equal(lockLastAdmin.status, 400);
+
+    const demoteLastAdmin = await ctx.req(`/api/admin/users/${admin2Uid}`, {
+      method: 'PUT',
+      token: mgrToken,
+      body: { roleId: 'role_staff' },
+    });
+    assert.equal(demoteLastAdmin.status, 400);
+
+    // Zod validation rejects malformed academic year payload
+    const badYear = await ctx.req('/api/academic-years', {
+      method: 'POST',
+      token: activeAdmin2Token,
+      body: { id: 'ay-bad', code: '', name: '' },
+    });
+    assert.equal(badYear.status, 400);
+
+    // Brute-force login protection triggers 429 after 10 failures
+    for (let i = 0; i < 10; i++) {
+      const fail = await ctx.req('/api/auth/login', {
+        method: 'POST',
+        body: { username: 'second.admin', password: `WrongPass#${i}` },
+      });
+      assert.equal(fail.status, 401);
+    }
+    const blocked = await ctx.req('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'second.admin', password: 'SecondAdmin#2026' },
+    });
+    assert.equal(blocked.status, 429);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+

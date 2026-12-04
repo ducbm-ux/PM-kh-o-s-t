@@ -1,7 +1,12 @@
 import type {
   AcademicYear,
   AuditLog,
+  BackupConfig,
+  BackupFrequency,
   BackupHistoryRecord,
+  BackupScope,
+  BackupStorageInfo,
+  BackupValidationManifest,
   Campaign,
   DataScope,
   DatabaseAuthMethod,
@@ -349,28 +354,73 @@ export const apiClient = {
 
   // Admin: Backup & Restore
   listBackups: () =>
-    apiRequest<{ backups: BackupHistoryRecord[] }>('/api/admin/backups'),
+    apiRequest<{
+      backups: BackupHistoryRecord[];
+      config: BackupConfig;
+      storage: BackupStorageInfo;
+      backupAuditLogs: AuditLog[];
+    }>('/api/admin/backups'),
 
-  createBackup: (notes?: string) =>
-    apiRequest<{ ok: boolean; backup: BackupHistoryRecord; backups: BackupHistoryRecord[] }>(
-      '/api/admin/backups/create',
-      {
-        method: 'POST',
-        body: JSON.stringify({ notes: notes || '' }),
-      }
-    ),
+  getBackupConfig: () =>
+    apiRequest<{ config: BackupConfig; storage: BackupStorageInfo }>('/api/admin/backups/config'),
+
+  saveBackupConfig: (payload: {
+    backupDir: string;
+    autoEnabled: boolean;
+    frequency: BackupFrequency;
+    scheduleTime: string;
+    weeklyDay: number;
+    monthlyDay: number;
+    scope: BackupScope;
+    retentionDays: number;
+    maxRetainedBackups: number;
+    autoPruneEnabled: boolean;
+    confirmAutoPrune?: boolean;
+  }) =>
+    apiRequest<{
+      ok: boolean;
+      config: BackupConfig;
+      storage: BackupStorageInfo;
+      backupAuditLogs: AuditLog[];
+      message: string;
+    }>('/api/admin/backups/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  createBackup: (notes?: string, scope?: BackupScope) =>
+    apiRequest<{
+      ok: boolean;
+      backup: BackupHistoryRecord;
+      backups: BackupHistoryRecord[];
+      config: BackupConfig;
+      storage: BackupStorageInfo;
+      backupAuditLogs: AuditLog[];
+    }>('/api/admin/backups/create', {
+      method: 'POST',
+      body: JSON.stringify({ notes: notes || '', ...(scope ? { scope } : {}) }),
+    }),
+
+  pruneBackups: (confirmPrune: boolean) =>
+    apiRequest<{
+      ok: boolean;
+      deletedCount: number;
+      deletedFiles: string[];
+      backups: BackupHistoryRecord[];
+      config: BackupConfig;
+      storage: BackupStorageInfo;
+      backupAuditLogs: AuditLog[];
+      message: string;
+    }>('/api/admin/backups/prune', {
+      method: 'POST',
+      body: JSON.stringify({ confirmPrune }),
+    }),
 
   validateBackup: (input: { fileName?: string; payload?: unknown }) =>
     apiRequest<{
       valid: boolean;
       error?: string;
-      manifest?: {
-        format: string;
-        exportedAt: string;
-        exportedBy: string;
-        dbType: string;
-        counts: Record<string, number>;
-      };
+      manifest?: BackupValidationManifest;
     }>('/api/admin/backups/validate', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -380,7 +430,11 @@ export const apiClient = {
     apiRequest<{
       ok: boolean;
       restoredCounts: Record<string, number>;
+      safetyBackup?: BackupHistoryRecord;
       backups: BackupHistoryRecord[];
+      config: BackupConfig;
+      storage: BackupStorageInfo;
+      backupAuditLogs: AuditLog[];
       message: string;
     }>('/api/admin/backups/restore', {
       method: 'POST',
